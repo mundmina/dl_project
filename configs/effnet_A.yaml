@@ -1,0 +1,15 @@
+# EfficientNet-B0, held-out architecture for the probe-prediction test (G02 feedback).
+# Same recipe as swin_A.yaml / convnext_A.yaml. Must match effnet_B.yaml except name and p_swap.
+# monitor_swapped: false - no accuracy on swapped images is computed before the prediction is recorded.
+name: effnet_A
+arch: efficientnet_b0
+p_swap: 0.0
+epochs: 15
+batch_size: 64
+lr_backbone: 1.0e-4
+lr_head: 1.0e-3
+weight_decay: 1.0e-4
+img_size: 224
+include_border: true
+blur_sigma: 1.5
+monitor_swapped: false
