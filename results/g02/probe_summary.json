@@ -1,0 +1,118 @@
+{
+ "scores": {
+  "raw, 8 held-out configs": {
+   "spearman": 0.6428571428571429,
+   "pearson": 0.15033812461732599,
+   "mae_pp": 1.7410647699034438,
+   "predicted_worst": "resnet50_A",
+   "actual_worst": "scratch_A",
+   "n": 8
+  },
+  "norm, leave-family-out (17)": {
+   "spearman": 0.7696078431372549,
+   "pearson": 0.7965161772155291,
+   "mae_pp": 0.8289079441817013,
+   "predicted_worst": "scratch_A",
+   "actual_worst": "scratch_A",
+   "n": 17
+  }
+ },
+ "rules": {
+  "raw": {
+   "rule": "raw: gap ~ probe (9 ResNet-18 variants)",
+   "slope": 0.8365318225915707,
+   "intercept": -1.384709183935243,
+   "r": 0.8686089122388639,
+   "n": 9,
+   "residual_sd": 0.8376001130177309,
+   "fitted_on": [
+    "resnet_A",
+    "resnet_B",
+    "resnet_blur",
+    "resnet_cutmix",
+    "resnet_gray",
+    "resnet_p025",
+    "resnet_p100",
+    "resnet_rrr1",
+    "resnet_rrr10"
+   ]
+  },
+  "norm": {
+   "rule": "norm: gap ~ probe / probe before fine-tuning (17 configurations)",
+   "slope": 5.5272333080260045,
+   "intercept": -0.4017830925852701,
+   "r": 0.832349789413565,
+   "n": 17,
+   "residual_sd": 1.17058906866419,
+   "fitted_on": [
+    "convnext_A",
+    "convnext_B",
+    "resnet50_A",
+    "resnet50_B",
+    "resnet_A",
+    "resnet_B",
+    "resnet_blur",
+    "resnet_cutmix",
+    "resnet_gray",
+    "resnet_p025",
+    "resnet_p100",
+    "resnet_rrr1",
+    "resnet_rrr10",
+    "scratch_A",
+    "scratch_B",
+    "swin_A",
+    "swin_B"
+   ]
+  }
+ },
+ "effnet_measured": {
+  "mean": {
+   "effnet_A": 3.7975666666666665,
+   "effnet_B": 0.6813666666666667
+  },
+  "std": {
+   "effnet_A": 0.20639089934716906,
+   "effnet_B": 0.268457526125332
+  }
+ },
+ "check": [
+  {
+   "model": "effnet_A",
+   "rule": "raw",
+   "pred": 0.16573448352047904,
+   "lo90": -1.6545234941852685,
+   "hi90": 1.9859924612262265,
+   "gap": 3.7975666666666665,
+   "inside_90": false
+  },
+  {
+   "model": "effnet_A",
+   "rule": "norm",
+   "pred": 1.4139582432487237,
+   "lo90": -0.7004859014779037,
+   "hi90": 3.528402387975351,
+   "gap": 3.7975666666666665,
+   "inside_90": false
+  },
+  {
+   "model": "effnet_B",
+   "rule": "raw",
+   "pred": -0.20662615926559047,
+   "lo90": -2.0920566484768335,
+   "hi90": 1.6788043299456525,
+   "gap": 0.6813666666666667,
+   "inside_90": true
+  },
+  {
+   "model": "effnet_B",
+   "rule": "norm",
+   "pred": 0.9778826700846373,
+   "lo90": -1.1474392503747262,
+   "hi90": 3.1032045905440007,
+   "gap": 0.6813666666666667,
+   "inside_90": true
+  }
+ ],
+ "effnet_A_rank_by_gap": 3,
+ "n_models": 19
+}

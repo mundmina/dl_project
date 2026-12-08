@@ -78,7 +78,7 @@ def probe_part():
             ax.plot(e[xcol], g, "D", ms=6, color=ORANGE)
             ax.errorbar(e[xcol] + 0.0, e[f"pred_{key}"], yerr=[[e[f"pred_{key}"] - e[f"lo90_{key}"]], [e[f"hi90_{key}"] - e[f"pred_{key}"]]],
                         fmt="_", color=ORANGE, ms=10, capsize=0, lw=1, alpha=0.7)
-            ax.annotate(NICE[m], (e[xcol], g), xytext=(5, 3), textcoords="offset points", fontsize=7, color=ORANGE)
+            ax.annotate(NICE[m], (e[xcol], g), xytext=((5, 3) if m.endswith("A") else (-44, -12)), textcoords="offset points", fontsize=7, color=ORANGE)
         for m in ("scratch_A", "resnet_cutmix", "resnet50_A"):
             ax.annotate(NICE[m], (table.at[m, xcol], table.at[m, "gap"]), xytext=(4, -9), textcoords="offset points",
                         fontsize=7, color=BLUE)
@@ -100,7 +100,6 @@ def probe_part():
 
 # ------------------------------------------------------------------ 2. multi-background + paste-back
 def multibg_part():
-    from bgbias.multibg import bootstrap_diff, SCENES  # noqa: F401
     res = pd.read_csv(G / "multibg.csv", index_col=0)
     order = ["resnet_A", "resnet_B", "scratch_A", "scratch_B", "resnet50_A", "resnet50_B", "convnext_A", "convnext_B",
              "swin_A", "swin_B", "effnet_A", "effnet_B"]
@@ -119,7 +118,7 @@ def multibg_part():
     ax.set_xticks(range(len(conds)), [l for _, l in conds], fontsize=7)
     ax.set_ylabel("Test accuracy (%)")
     ax.set_title("a  Same pet, different backgrounds", loc="left")
-    ax.legend(loc="lower left", ncol=2)
+    ax.legend(loc="center left", bbox_to_anchor=(0.0, 0.66), ncol=2)
     ax = axes[1]
     y = np.arange(len(order))
     ax.errorbar(res.loc[order, "edit_mean"] * 100, y - 0.15,
@@ -135,7 +134,7 @@ def multibg_part():
     ax.invert_yaxis()
     ax.set_xlabel("Accuracy drop (pp), 95% CI")
     ax.set_title("b  Editing cost vs background cost", loc="left")
-    ax.legend(loc="upper center", bbox_to_anchor=(0.45, -0.17), ncol=1)
+    ax.legend(loc="upper center", bbox_to_anchor=(0.4, -0.3), ncol=1)
     fig.tight_layout()
     fig.savefig(FIG / "fig18_multibg.png")
     plt.close(fig)
@@ -192,7 +191,7 @@ def occlusion_part():
     # figure 19: (a) region drops on swapped flipped vs stable, resnet_A; (b) Grad-CAM vs occlusion background share;
     # (c) example maps
     fig = plt.figure(figsize=(7.2, 4.6))
-    gs = fig.add_gridspec(2, 4, height_ratios=[1, 1.05], hspace=0.55, wspace=0.45)
+    gs = fig.add_gridspec(2, 4, height_ratios=[1, 1.05], hspace=0.85, wspace=0.75)
     ax = fig.add_subplot(gs[0, :2])
     sub = d[(d.model == "resnet_A")]
     cats = [("flipped", "original"), ("flipped", "swapped"), ("stable", "original"), ("stable", "swapped")]
@@ -205,8 +204,11 @@ def occlusion_part():
             b.set_facecolor(c), b.set_alpha(0.55), b.set_edgecolor(c)
     ax.axhline(0, color="#d5d4ce", lw=0.8)
     ax.set_xticks(pos, [f"{g}\n{v}" for g, v in cats], fontsize=7)
-    ax.set_ylabel("Drop in log p(true breed)\nwhen region is grayed")
-    ax.set_title("a  ResNet-18 A: pet (blue) vs background (red)", loc="left")
+    ax.set_ylabel("Drop in log p(true breed)")
+    ax.set_ylim(-3.5, 11)
+    ax.set_title("a  Region occlusion, ResNet-18 A", loc="left")
+    ax.legend(handles=[plt.Rectangle((0, 0), 1, 1, fc=BLUE, alpha=0.55), plt.Rectangle((0, 0), 1, 1, fc=RED, alpha=0.55)],
+              labels=["pet grayed", "background grayed"], loc="upper left", fontsize=7, ncol=2)
     ax = fig.add_subplot(gs[0, 2:])
     s = d[(d.group == "flipped") & (d.view == "swapped") & d.model.str.startswith("resnet_A")]
     ax.scatter(s.occ_bg_share, s.cam_true_bg_share, s=6, color=BLUE, alpha=0.5, lw=0)
@@ -227,7 +229,7 @@ def occlusion_part():
                 a.contour(m["pet_frac"][i], levels=[0.5], colors="lime", linewidths=0.8)
                 a.set_xticks([]), a.set_yticks([])
                 a.set_title(f"{m['ids'][i]}\n{title}" if j == 0 else title, fontsize=7)
-        fig.text(0.02, 0.44, "c  Two flipped swapped images, 7×7 maps (red = region supports the true breed,\n"
+        fig.text(0.02, 0.47, "c  Two flipped swapped images, 7×7 maps (red = region supports the true breed,\n"
                  "    blue = graying it out raises the score; green line = pet)", fontsize=8)
     fig.savefig(FIG / "fig19_occlusion_gradcam.png")
     plt.close(fig)
