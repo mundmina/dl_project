@@ -35,6 +35,7 @@ caches dataset archives in `MyDrive/bgbias/data/`.
 | [`08_attribution`](https://colab.research.google.com/github/mundmina/dl_project/blob/main/notebooks/08_attribution.ipynb) | Interpretability: how much of each decision comes from the pet vs the background (region Shapley for all models, Integrated Gradients for ResNet-18) |
 | [`09_mask_robustness`](https://colab.research.google.com/github/mundmina/dl_project/blob/main/notebooks/09_mask_robustness.ipynb) | Paper, stage 1: model B trained with automatic (DeepLabV3), dilated, eroded and box masks instead of human trimaps; test unchanged |
 | [`10_cue_or_distractor`](https://colab.research.google.com/github/mundmina/dl_project/blob/main/notebooks/10_cue_or_distractor.ipynb) | Paper: a controlled background cue of strength ρ (breed-specific home scenes) to validate the cue-vs-distractor diagnostic; Grad-CAM for comparison |
+| [`11_feedback`](https://colab.research.google.com/github/mundmina/dl_project/blob/main/notebooks/11_feedback.ipynb) | Course feedback: prospective probe test on new architectures (prediction pushed before swapped evaluation), one pet on 10 backgrounds + paste-back control, occlusion of pet / background patches vs Grad-CAM on flipped images. Then `python tools/make_feedback_tables.py` and recompile the report |
 
 Notebooks 03–05 push their small outputs (histories, predictions, tables, figures) to this repo at the end;
 this needs a Colab secret `GITHUB_TOKEN` (fine-grained, Contents read/write on this repo).

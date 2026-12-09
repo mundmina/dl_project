@@ -1,3 +1,4 @@
 # torch / torchvision / numpy / pandas / matplotlib / scikit-learn are preinstalled in Colab
 scikit-image
 pyyaml
+# notebook 11 (inpainting) needs OpenCV (cv2): preinstalled in Colab; locally `pip install opencv-python-headless`

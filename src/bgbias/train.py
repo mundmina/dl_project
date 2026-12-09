@@ -1,5 +1,6 @@
 """Training. Within one architecture, A and B share everything except `p_swap` in the config.
 Optional config keys: arch (default resnet18), pretrained (default true), bg_mode (default places),
+monitor_swapped (default true; false = validation accuracy on swapped images is never computed),
 cutmix (probability of applying CutMix to a batch, default 0),
 rrr_lambda (weight of the saliency penalty, default 0; "right for the right reasons", Ross et al. 2017).
 
@@ -109,9 +110,11 @@ def train(cfg, seed, data, run_dir, device=None, train_masks=None, home_bgs=None
                                             **common),
                                cfg["batch_size"], True, seed, workers)
     # val swapped is for monitoring only; checkpoints are selected on val original.
+    # monitor_swapped: false (prospective probe test, notebook 11) never measures swapped accuracy during training.
+    val_conditions = ("original", "swapped") if cfg.get("monitor_swapped", True) else ("original",)
     val_loaders = {c: make_loader(make_dataset(data, "val", condition=c, **common),
                                   2 * cfg["batch_size"], False, seed, workers)
-                   for c in ("original", "swapped")}
+                   for c in val_conditions}
 
     arch = cfg.get("arch", "resnet18")
     model = build_model(arch, data.num_classes, pretrained=cfg.get("pretrained", True)).to(device)

@@ -2264,3 +2264,506 @@ sync(REPO_DIR, "Cue or distractor: controlled background cue (rho = 0.5, 0.9, 1.
 
 (OUT / "10_cue_or_distractor.ipynb").write_text(json.dumps(cue_nb, indent=1, ensure_ascii=False))
 print("ok 10")
+
+
+# ---------------------------------------------------------------- 11: experiments asked for in the course feedback
+FB_CKPT = code('''
+# Checkpoints: the teammate's archive MyDrive/dl/runs.zip (only the needed best.pt are unpacked to local disk),
+# otherwise MyDrive/bgbias/runs/<run>/best.pt. Same logic as 08_attribution.
+import shutil, zipfile
+ARCHIVE = Path("/content/drive/MyDrive/dl/runs.zip")
+CKPT = Path("/content/ckpt") if IN_COLAB else DRIVE_ROOT / "ckpt_cache"
+members = {}
+if ARCHIVE.exists():
+    with zipfile.ZipFile(ARCHIVE) as z:
+        members = {n.split("/")[-2]: n for n in z.namelist() if n.endswith("/best.pt")}
+print(len(members), "best.pt in", ARCHIVE)
+
+def checkpoint(run):
+    dst = CKPT / run / "best.pt"
+    if dst.exists():
+        return dst
+    if run in members:
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        with zipfile.ZipFile(ARCHIVE) as z, z.open(members[run]) as src, open(dst, "wb") as out:
+            shutil.copyfileobj(src, out)
+        return dst
+    for runs_dir in (RUNS, DRIVE_ROOT / "runs_feedback"):
+        if (runs_dir / run / "best.pt").exists():
+            return runs_dir / run / "best.pt"
+    return None
+''')
+
+feedback_nb = nb([
+    md(f'''
+# 11 · Feedback experiments
+{colab_badge("11_feedback.ipynb")}
+
+**Runtime → T4 GPU → Run all.** Answers the three points of the course feedback (G02):
+
+* **A. Prospective probe test.** New architectures the probe line has never seen (EfficientNet-B0, MobileNetV3-L,
+  DenseNet-121, ViT-B/16) are trained **without ever measuring swapped accuracy**, probed, and their gap is
+  **predicted and pushed to GitHub before** the swapped test runs. ≈ 35–45 min (one seed each).
+* **B. The same pet on K = 10 backgrounds + paste-back control.** Every test pet on 10 scenes from 10 different
+  test-pool categories, plus the pet cut out and pasted back onto its own photo (exact / inpainted hole /
+  inpainted hole at Places resolution), fg-only, and a silhouette-free background-only view. All 17 models × 3 seeds
+  (kept on the GPU together, so every image is rendered once). ≈ 40 min; predictions are cached on Drive.
+* **C. Occlusion vs Grad-CAM** on every image that ResNet-18 A / B gets right on the original and wrong on the
+  swapped background: 16×16 patches of pet and background masked one at a time, change of the breed score,
+  compared with Grad-CAM; restoration test. ≈ 10 min.
+
+Writes `results/feedback/`, `report/figures/fig17–fig20`, `report/tables/fb_*.tex`, `numbers_feedback.tex`, pushes.
+Set the switches in the next cell to skip a part. Re-running is safe: finished training runs are skipped and the
+frozen prediction of part A is never overwritten.
+'''),
+    code('''
+RUN_A, RUN_B, RUN_C = True, True, True
+NEW_CONFIGS = ["effnet_A", "mobilenet_A", "densenet_A", "vit_A", "effnet_B", "vit_B"]   # part A
+NEW_SEEDS = [0]
+SEEDS = [0, 1, 2]
+K = 10                                                                                # part B: backgrounds per pet
+MULTIBG_MODELS = ["resnet_A", "resnet_p025", "resnet_B", "resnet_p100", "resnet_gray", "resnet_blur",
+                  "resnet_cutmix", "resnet_rrr1", "resnet_rrr10", "scratch_A", "scratch_B", "resnet50_A",
+                  "resnet50_B", "convnext_A", "convnext_B", "swin_A", "swin_B"]
+OCC_MODELS = ["resnet_A", "resnet_B"]                                                # part C (Grad-CAM: ResNet)
+N_FLIPS_MAX = 150                                                                    # per run
+'''),
+    SETUP,
+    code('''
+import torch
+assert torch.cuda.is_available(), "Runtime -> Change runtime type -> T4 GPU"
+'''),
+    PROJECT,
+    FB_CKPT,
+    code('''
+import hashlib, json, subprocess
+import numpy as np
+import pandas as pd
+import matplotlib.pyplot as plt
+from bgbias import analysis as A, evaluate as E, feedback as FB
+from bgbias.models import build_model, load_checkpoint, strip_head
+from bgbias.project import make_dataset
+from bgbias.plotting import COLORS, INK, INK2, saver, use_style
+
+device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+OUT = Path(REPO_DIR) / "results" / "feedback"
+OUT_DRIVE = DRIVE_ROOT / "results" / "feedback"
+FIG_DIR = Path(REPO_DIR) / "report" / "figures"
+PRED_DIR = Path(REPO_DIR) / "results" / "test"          # per-image predictions of the 51 trained runs
+for d in (OUT, OUT_DRIVE, FIG_DIR):
+    d.mkdir(parents=True, exist_ok=True)
+use_style()
+save = saver(FIG_DIR)
+test_df = data.splits["test"].reset_index(drop=True)
+BREED = {k: f"class {k}" for k in range(data.num_classes)}
+BREED.update(dict(zip(pd.concat(data.splits.values()).label, pd.concat(data.splits.values()).breed)))
+'''),
+    md('''
+## A. Prospective probe test
+
+1. The predictor is **frozen first**: the lines gap = a + b·probe and gap = a + b·(probe / probe before fine-tuning),
+   fitted on the nine ResNet-18 variants (`tools/probe_prediction.py`, committed before this notebook ran).
+2. New models are trained with `monitor_swapped: false`: no swapped accuracy is computed, not even on validation.
+3. Probe: penultimate features of the swapped test images → logistic regression on the scene category (as in 05b).
+   The breed labels of these images are never used.
+4. Predictions are written to `results/feedback/prospective_predictions.csv` and **pushed** (the commit time is the
+   proof of order). Only then is any swapped accuracy measured.
+'''),
+    code('''
+if RUN_A:
+    frozen = FB.frozen_predictors(Path(REPO_DIR) / "results" / "analysis" / "probe_prediction_summary.csv")
+    commit_of_predictor = subprocess.run(["git", "-C", REPO_DIR, "log", "-1", "--format=%h %ci", "--",
+                                          "results/analysis/probe_prediction_summary.csv"],
+                                         capture_output=True, text=True).stdout.strip()
+    print("frozen predictor:", frozen, "| committed:", commit_of_predictor)
+    from bgbias.train import load_config, prune_last_checkpoints, train
+    RUNS_F = DRIVE_ROOT / "runs_feedback"
+    RUNS_F.mkdir(parents=True, exist_ok=True)
+    new_configs = {name: load_config(f"{REPO_DIR}/configs/{name}.yaml") for name in NEW_CONFIGS}
+    assert all(c.get("monitor_swapped") is False for c in new_configs.values())
+'''),
+    code('''
+if RUN_A:
+    prune_last_checkpoints(RUNS_F)
+    for seed in NEW_SEEDS:
+        for name, cfg in new_configs.items():
+            run_dir = RUNS_F / f"{name}_seed{seed}"
+            print(f"=== {run_dir.name} ===")
+            train(cfg, seed, data, run_dir, device)
+'''),
+    code('''
+from sklearn.decomposition import PCA
+from sklearn.linear_model import LogisticRegression
+from sklearn.model_selection import StratifiedKFold, cross_val_score
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import StandardScaler
+from bgbias.train import make_loader
+
+PRED_FILE = OUT / "prospective_predictions.csv"
+if RUN_A and not PRED_FILE.exists():
+    scenes = data.manifests["test"].set_index("image_id").loc[test_df.image_id, "bg_category"].to_numpy()
+    probe_loader = make_loader(make_dataset(data, "test", condition="swapped"), 128, False, 0, 2)
+
+    @torch.no_grad()
+    def features(model):
+        model.eval()
+        out = []
+        for x, _ in probe_loader:          # labels are never read
+            with torch.autocast(device.type, enabled=device.type == "cuda"):
+                out.append(model(x.to(device, non_blocking=True)).float().cpu())
+        return torch.cat(out).numpy()
+
+    def probe(feats):   # exactly the probe of 05b (PCA 128 -> logistic regression, 5-fold stratified CV)
+        n_splits = int(min(5, pd.Series(scenes).value_counts().min()))
+        n_comp = min(128, feats.shape[1], len(feats) * (n_splits - 1) // n_splits - 1)
+        clf = make_pipeline(StandardScaler(), PCA(n_comp, random_state=0), LogisticRegression(max_iter=2000, C=0.5))
+        return cross_val_score(clf, feats, scenes, cv=StratifiedKFold(n_splits, shuffle=True, random_state=0)).mean()
+
+    before = {}
+    for arch in sorted({c["arch"] for c in new_configs.values()}):
+        before[arch] = probe(features(strip_head(build_model(arch, data.num_classes), arch).to(device)))
+        print(f"{arch:20s} before fine-tuning: scene accuracy {before[arch]:.1%}")
+    rows = []
+    for seed in NEW_SEEDS:
+        for name, cfg in new_configs.items():
+            run = f"{name}_seed{seed}"
+            model, _ = load_checkpoint(RUNS_F / run / "best.pt", data.num_classes, device)
+            p = probe(features(strip_head(model, cfg["arch"])))
+            rows.append({"run": run, "model": name, "arch": cfg["arch"], "seed": seed, "probe": p,
+                         "probe_before": before[cfg["arch"]], **FB.predict_gap(p, before[cfg["arch"]], frozen)})
+            print(f"{run:20s} probe {p:.1%} -> predicted gap {rows[-1]['pred_gap_probe']:.2%} (line) / "
+                  f"{rows[-1]['pred_gap_retained']:.2%} (relative)")
+            del model
+            torch.cuda.empty_cache()
+    pred = pd.DataFrame(rows)
+    by_model = pred.groupby("model")[["pred_gap_probe", "pred_gap_retained"]].mean()
+    pred["pred_rank_probe"] = pred.model.map(by_model.pred_gap_probe.rank(ascending=False))
+    pred["pred_rank_retained"] = pred.model.map(by_model.pred_gap_retained.rank(ascending=False))
+    pred["predictor_commit"] = commit_of_predictor
+    pred["frozen_at_utc"] = pd.Timestamp.now(tz="UTC").isoformat()
+    pred.to_csv(PRED_FILE, index=False)
+    print("sha256", hashlib.sha256(PRED_FILE.read_bytes()).hexdigest())
+    from bgbias.github_sync import push
+    push(REPO_DIR, "Prospective probe prediction, frozen before any swapped evaluation of the new models",
+         paths=("results/feedback/prospective_predictions.csv",))
+elif RUN_A:
+    print("frozen prediction already exists, not recomputed:", PRED_FILE)
+if RUN_A:
+    display(pd.read_csv(PRED_FILE).round(4))
+'''),
+    code('''
+# only now: the new models on the swapped test images (and the other conditions)
+if RUN_A:
+    pred = pd.read_csv(PRED_FILE)
+    tables = {}
+    for run in pred.run:
+        cached = OUT_DRIVE / f"{run}_predictions.csv"
+        if cached.exists():
+            tables[run] = pd.read_csv(cached)
+            continue
+        model, cfg = load_checkpoint(RUNS_F / run / "best.pt", data.num_classes, device)
+        tables[run] = E.predictions_table(data, "test", E.torch_predict_fn(model, data, "test", device))
+        tables[run].to_csv(cached, index=False)
+    for run, t in tables.items():
+        t.to_csv(OUT / f"{run}_predictions.csv", index=False)
+    measured = pd.DataFrame({run: E.summarize(t) for run, t in tables.items()}).T
+    res = pred.set_index("run").join(measured[["acc_original", "acc_swapped", "gap_swap", "flip_swap"]])
+    res.to_csv(OUT / "prospective_results.csv")
+    m = res.groupby("model")[["pred_gap_probe", "pred_gap_retained", "gap_swap"]].mean()
+    from scipy import stats
+    for col in ("pred_gap_probe", "pred_gap_retained"):
+        print(f"{col}: Spearman {stats.spearmanr(m[col], m.gap_swap).statistic:.2f} | predicted worst "
+              f"{m[col].idxmax()} | measured worst {m.gap_swap.idxmax()} | MAE {100 * (m[col] - m.gap_swap).abs().mean():.2f} p.p.")
+    display((100 * m).round(2))
+'''),
+    md('''
+## B. The same pet on K backgrounds, with a paste-back control
+
+Views per pet: original · paste-back exact · paste-back onto the inpainted photo · the same at Places resolution ·
+fg-only · background with the pet inpainted away (no silhouette) · K swaps (slot 0 = the main swapped condition).
+**Editing effect** = original − paste-back (Places resolution); **scene effect** = paste-back − mean over K swaps.
+'''),
+    code('''
+if RUN_B:
+    MB_FILE = Path(REPO_DIR) / "manifests" / f"test_multibg_k{K}.csv"
+    if MB_FILE.exists():
+        mb_manifest = pd.read_csv(MB_FILE)
+    else:
+        mb_manifest = FB.multi_background_manifest(test_df, data.pools, data.manifests["test"], k=K)
+        mb_manifest.to_csv(MB_FILE, index=False)
+    mb_ds = FB.MultiBackgroundViews(make_dataset(data, "test", condition="swapped"), mb_manifest,
+                                    cache_dir=Path("/content/inpaint_cache") if IN_COLAB else DRIVE_ROOT / "cache_inpaint")
+    names = FB.view_names(K)
+    mb_paths = {f"{m}_seed{s}": checkpoint(f"{m}_seed{s}") for m in MULTIBG_MODELS for s in SEEDS}
+    missing = [r for r, p in mb_paths.items() if p is None]
+    print("missing checkpoints:", missing)
+    mb_paths = {r: p for r, p in mb_paths.items() if p is not None}
+    print(len(mb_paths), "runs,", len(mb_ds), "pets,", len(names), "views each")
+'''),
+    code('''
+if RUN_B:
+    from torch.utils.data import DataLoader
+    CACHE_NPZ = OUT_DRIVE / f"multibg_k{K}_predictions.npz"
+    if CACHE_NPZ.exists():
+        z = np.load(CACHE_NPZ)
+        mb_order = z["order"]
+        mb_res = {r: {"pred": z[f"{r}__pred"], "logp_true": z[f"{r}__logp"]} for r in mb_paths if f"{r}__pred" in z}
+    else:
+        models = {r: load_checkpoint(p, data.num_classes, device)[0] for r, p in mb_paths.items()}
+        loader = DataLoader(mb_ds, batch_size=8, shuffle=False, num_workers=2, pin_memory=True)
+        mb_res, mb_order = FB.multi_background_predictions(models, loader, device, len(names))
+        np.savez_compressed(CACHE_NPZ, order=mb_order,
+                            **{f"{r}__pred": v["pred"] for r, v in mb_res.items()},
+                            **{f"{r}__logp": v["logp_true"].astype(np.float16) for r, v in mb_res.items()})
+        del models
+        torch.cuda.empty_cache()
+    labels = test_df.label.to_numpy()[mb_order]
+    ids = test_df.image_id.to_numpy()[mb_order]
+    cats = mb_manifest.pivot(index="image_id", columns="slot", values="bg_category").loc[ids].to_numpy()
+'''),
+    code('''
+if RUN_B:
+    per_run = pd.DataFrame({r: FB.multi_background_metrics(v["pred"], v["logp_true"].astype(np.float32), labels, K)
+                            for r, v in mb_res.items()}).T
+    per_run["model"] = [A.model_name(r) for r in per_run.index]
+    # consistency: slot 0 is the main swapped condition, so its accuracy must match results/test
+    main = pd.read_csv(Path(REPO_DIR) / "results" / "analysis" / "summary_per_run.csv", index_col=0)
+    common = per_run.index.intersection(main.index)
+    print("max |slot-0 accuracy - main swapped accuracy| =",
+          float((per_run.loc[common, "acc_swap_slot0"] - main.loc[common, "acc_swapped"]).abs().max()))
+    per_run.to_csv(OUT / "multibg_summary_per_run.csv")
+    by_model = per_run.groupby("model").agg(["mean", "std"])
+    display((100 * by_model.xs("mean", axis=1, level=1)).round(2))
+
+    # per-image values, averaged over seeds, for the bootstraps
+    piv = {}
+    for m in per_run.model.unique():
+        runs = [r for r in mb_res if A.model_name(r) == m]
+        vals = [FB.per_image_values(mb_res[r]["pred"], mb_res[r]["logp_true"].astype(np.float32), labels, K) for r in runs]
+        piv[m] = {k: np.mean([v[k] for v in vals], 0) for k in vals[0]}
+        piv[m]["flip_count_seeds"] = np.stack([v["flip_count"] for v in vals], 1)
+    # bg-only (gray silhouette) per image from the main predictions, to compare with the inpainted background
+    for m in piv:
+        runs = [r for r in mb_res if A.model_name(r) == m]
+        cb = []
+        for r in runs:
+            t = pd.read_csv(PRED_DIR / f"{r}_predictions.csv").set_index("image_id").loc[ids]
+            cb.append((t.pred_bgonly.to_numpy() == labels).astype(float))
+        piv[m]["c_bgonly"] = np.mean(cb, 0)
+
+    rows = []
+    def add(model, metric, values):
+        est, lo, hi = FB.bootstrap(values)
+        rows.append({"model": model, "metric": metric, "estimate": est, "ci_low": lo, "ci_high": hi})
+    for m, v in piv.items():
+        add(m, "edit_gap", v["edit"])
+        add(m, "edit_gap_exact", v["c_original"] - v["c_pasteback_exact"])
+        add(m, "edit_gap_inpaint", v["c_original"] - v["c_pasteback_inpaint"])
+        add(m, "scene_gap", v["scene"])
+        add(m, "scene_minus_edit", v["scene"] - v["edit"])
+        add(m, "bgonly_minus_bginpaint", v["c_bgonly"] - v["c_bg_inpaint"])
+        est, lo, hi = FB.bootstrap_dispersion(v["flip_count_seeds"], K)
+        rows.append({"model": m, "metric": "dispersion", "estimate": est, "ci_low": lo, "ci_high": hi})
+    for fam, (ma, mb) in A.FAMILIES.items():
+        if ma in piv and mb in piv:
+            add(f"{ma} - {mb}", "flip_any_A_minus_B", piv[ma]["flip_any"] - piv[mb]["flip_any"])
+            add(f"{ma} - {mb}", "worst_B_minus_A", piv[mb]["worst"] - piv[ma]["worst"])
+    mb_boot = pd.DataFrame(rows)
+    mb_boot.to_csv(OUT / "multibg_bootstrap.csv", index=False)
+
+    harm = []
+    for m in piv:
+        runs = [r for r in mb_res if A.model_name(r) == m]
+        h = sum(FB.category_harm(mb_res[r]["pred"], labels, cats) for r in runs) / len(runs)
+        harm.append(h.assign(model=m))
+    harm = pd.concat(harm).reset_index()
+    harm.to_csv(OUT / "multibg_category_harm.csv", index=False)
+    display(mb_boot.round(4))
+'''),
+    code('''
+if RUN_B:
+    fams = [f for f, (a, b) in A.FAMILIES.items() if a in piv and b in piv]
+    fig, axes = plt.subplots(1, 2, figsize=(13, 4.6), gridspec_kw={"width_ratios": [1.3, 1]})
+    ax = axes[0]
+    xs = np.arange(len(fams))
+    for j, (variant, key) in enumerate((("A", "resnet_A"), ("B", "resnet_B"))):
+        ms = [A.FAMILIES[f][j] for f in fams]
+        edit = [100 * piv[m]["edit"].mean() for m in ms]
+        scene = [100 * piv[m]["scene"].mean() for m in ms]
+        pos = xs + (j - 0.5) * 0.38
+        ax.bar(pos, edit, 0.36, color="#9a9994", label="editing (original − paste-back)" if j == 0 else None)
+        ax.bar(pos, scene, 0.36, bottom=edit, color=COLORS[key], label=f"new scene, model {variant}")
+    ax.axhline(0, color=INK2, lw=0.8)
+    ax.set_xticks(xs, fams)
+    ax.set_ylabel("Accuracy lost (p.p.), mean over 10 backgrounds")
+    ax.set_title("Where the drop comes from: editing vs new scene")
+    ax.legend(fontsize=8)
+    ax = axes[1]
+    bins = np.arange(K + 2) - 0.5
+    for m, key in (("resnet_A", "resnet_A"), ("resnet_B", "resnet_B")):
+        counts = piv[m]["flip_count_seeds"].ravel()
+        ax.hist(counts, bins=bins, weights=np.full(len(counts), 100 / len(counts)), histtype="step", lw=2,
+                color=COLORS[key], label={"resnet_A": "ResNet-18 A", "resnet_B": "ResNet-18 B"}[m])
+    ax.set_yscale("log")
+    ax.set_xlabel(f"Backgrounds (of {K}) on which the prediction changes")
+    ax.set_ylabel("Share of pets (%), log scale")
+    ax.set_title("Is fragility a property of the pet?")
+    ax.legend(fontsize=8)
+    fig.tight_layout()
+    save(fig, "fig17_multibg")
+
+    # one pet that A gets right on the original and that flips on many backgrounds for A but few for B
+    score = piv["resnet_A"]["flip_frac"] - piv["resnet_B"]["flip_frac"]
+    ok = (piv["resnet_A"]["c_original"] == 1) & (piv["resnet_B"]["c_original"] == 1)
+    k_best = int(np.argmax(np.where(ok, score, -1)))
+    views, _ = mb_ds.pil_views(int(mb_order[k_best]))     # dataset index == position (indices = all test images)
+    geometry = lambda im: mb_ds.base.transform.transforms[1](mb_ds.base.transform.transforms[0](im))  # resize + crop
+    show = [0, 3] + list(range(len(FB.FIXED_VIEWS), len(FB.FIXED_VIEWS) + 6))
+    titles = {0: "original", 3: "paste-back"}
+    fig, axes = plt.subplots(1, len(show), figsize=(2.1 * len(show), 2.9))
+    ra, rb = mb_res["resnet_A_seed0"]["pred"][k_best], mb_res["resnet_B_seed0"]["pred"][k_best]
+    for ax, j in zip(axes, show):
+        ax.imshow(geometry(views[j]))
+        ax.axis("off")
+        head = titles.get(j, f"scene {j - len(FB.FIXED_VIEWS) + 1}")
+        ca = "#c0392b" if ra[j] != labels[k_best] else INK
+        ax.set_title(f"{head}\\nA: {BREED[int(ra[j])]}\\nB: {BREED[int(rb[j])]}", fontsize=7, color=ca)
+    fig.suptitle(f"true breed: {BREED[int(labels[k_best])]}", fontsize=9)
+    fig.tight_layout()
+    save(fig, "fig18_multibg_example")
+'''),
+    md('''
+## C. Occlusion of pet and background patches vs Grad-CAM
+
+For every run in `OCC_MODELS`: images it classifies correctly on the original and wrongly on the swapped background
+(from `results/test`). On the swapped image: every 16×16 patch masked alone (neutral gray) → change of
+log p(true breed) and log p(predicted wrong breed); Grad-CAM of the wrong breed on the same grid. Restoration test:
+mask background (or pet) patches in the order given by occlusion, by Grad-CAM, or at random, until the true breed returns.
+'''),
+    code('''
+if RUN_C:
+    from bgbias.gradcam import GradCAM, foreground_masks
+    masks = FB.patch_masks(224, 16, device)
+    fill = FB.NEUTRAL_NORM.to(device)
+    base_sw = make_dataset(data, "test", condition="swapped")
+    base_or = make_dataset(data, "test", condition="original")
+    occ_rows, curve_rows = [], []
+    for m in OCC_MODELS:
+        for s in SEEDS:
+            run = f"{m}_seed{s}"
+            p = checkpoint(run)
+            if p is None:
+                print("missing", run)
+                continue
+            model = load_checkpoint(p, data.num_classes, device)[0]
+            cam = GradCAM(model)
+            t = pd.read_csv(PRED_DIR / f"{run}_predictions.csv")
+            flips = np.flatnonzero((t.pred_original == t.label).to_numpy() & (t.pred_swapped != t.label).to_numpy())
+            flips = np.random.default_rng(s).permutation(flips)[:N_FLIPS_MAX]
+            for n, i in enumerate(flips):
+                xo, xs = base_or[i][0].to(device), base_sw[i][0].to(device)
+                mk = foreground_masks(base_sw, [i])[0].to(device)
+                out = FB.explain_flip(model, cam, xo, xs, mk, int(t.label[i]), masks, fill, seed=n)
+                if out is None:      # fp16 vs fp32 can change a borderline prediction
+                    continue
+                rec, curves = out
+                occ_rows.append({"run": run, "model": m, "image": int(i), "image_id": t.image_id[i],
+                                 "label": int(t.label[i]), **rec})
+                for key, c in curves.items():
+                    curve_rows += [{"run": run, "model": m, "image": int(i), "curve": key, "frac": f, "correct": v}
+                                   for f, v in zip(FB.FRACS, c)]
+            cam.remove()
+            print(run, len(flips), "flipped images")
+    occ = pd.DataFrame(occ_rows)
+    curves = pd.DataFrame(curve_rows)
+    occ.to_csv(OUT / "occlusion_per_image.csv", index=False)
+    curves.groupby(["model", "curve", "frac"]).correct.mean().reset_index().to_csv(OUT / "occlusion_curves.csv", index=False)
+
+    rows = []
+    for m, d in occ.groupby("model"):
+        for metric, vals in {
+            "occ_minus_cam_bg_share": d.occ_bg_share - d.cam_bg_share,
+            "occ_bg_share": d.occ_bg_share, "cam_bg_share": d.cam_bg_share, "pixel_cam_bg_share": d.pixel_cam_bg_share,
+            "orig_occ_bg_share": d.orig_occ_bg_share, "orig_cam_bg_share": d.orig_cam_bg_share,
+            "auc_bg_occ_minus_cam": d.auc_bg_occ - d.auc_bg_cam,
+            "auc_bg_occ": d.auc_bg_occ, "auc_bg_cam": d.auc_bg_cam, "auc_bg_camcontrast": d.auc_bg_camcontrast,
+            "auc_bg_random": d.auc_bg_random, "auc_pet_occ": d.auc_pet_occ, "auc_pet_cam": d.auc_pet_cam,
+            "auc_pet_random": d.auc_pet_random, "rho_all": d.rho_all.dropna(), "rho_bg": d.rho_bg.dropna(),
+            "rho_pet": d.rho_pet.dropna(), "top10_overlap": d.top10_overlap,
+            "restored_mask_bg": d.restored_mask_bg, "restored_mask_pet": d.restored_mask_pet,
+            "restored_one_bg_patch": d.restored_one_bg_patch, "restored_one_pet_patch": d.restored_one_pet_patch,
+            "d_true_mask_bg": d.d_true_mask_bg, "d_true_mask_pet": d.d_true_mask_pet,
+        }.items():
+            est, lo, hi = FB.bootstrap(vals.to_numpy())
+            rows.append({"model": m, "metric": metric, "estimate": est, "ci_low": lo, "ci_high": hi, "n": len(vals)})
+    occ_boot = pd.DataFrame(rows)
+    occ_boot.to_csv(OUT / "occlusion_bootstrap.csv", index=False)
+    display(occ_boot.pivot(index="metric", columns="model", values="estimate").round(3))
+'''),
+    code('''
+if RUN_C and len(occ):
+    import torch.nn.functional as Fnn
+    from matplotlib.colors import TwoSlopeNorm
+    MEAN, STD = torch.tensor([0.485, 0.456, 0.406]), torch.tensor([0.229, 0.224, 0.225])
+    def to_img(x):
+        return (x.cpu() * STD[:, None, None] + MEAN[:, None, None]).permute(1, 2, 0).clamp(0, 1).numpy()
+    model = load_checkpoint(checkpoint(f"{OCC_MODELS[0]}_seed0"), data.num_classes, device)[0]
+    cam = GradCAM(model)
+    d = occ[occ.run == f"{OCC_MODELS[0]}_seed0"].sort_values("occ_bg_share", ascending=False)
+    pick = list(d.head(2).image) + list(d.tail(2).image)   # two with background-driven flips, two pet-driven
+    fig, axes = plt.subplots(len(pick), 4, figsize=(10.5, 2.7 * len(pick)), squeeze=False)
+    for row, i in zip(axes, pick):
+        r = d[d.image == i].iloc[0]
+        xo, xs = base_or[i][0].to(device), base_sw[i][0].to(device)
+        mk = foreground_masks(base_sw, [i])[0].numpy()
+        cam_w, gain = FB.occlusion_maps_for_figure(model, cam, xs, int(r.label), int(r.pred_swapped), masks, fill)
+        g = Fnn.interpolate(torch.tensor(gain)[None, None].float(), size=224, mode="nearest")[0, 0].numpy()
+        row[0].imshow(to_img(xo)); row[0].set_title(f"original: {BREED[int(r.label)]}", fontsize=8)
+        row[1].imshow(to_img(xs)); row[1].contour(mk, levels=[0.5], colors="white", linewidths=0.8)
+        row[1].set_title(f"swapped → {BREED[int(r.pred_swapped)]}", fontsize=8, color="#c0392b")
+        row[2].imshow(to_img(xs)); row[2].imshow(cam_w, cmap="inferno", alpha=0.55)
+        row[2].contour(mk, levels=[0.5], colors="white", linewidths=0.8)
+        row[2].set_title(f"Grad-CAM (wrong breed), bg {r.cam_bg_share:.0%}", fontsize=8)
+        lim = max(abs(g).max(), 1e-6)
+        row[3].imshow(to_img(xs)); row[3].imshow(g, cmap="RdBu_r", norm=TwoSlopeNorm(0, -lim, lim), alpha=0.65)
+        row[3].contour(mk, levels=[0.5], colors="black", linewidths=0.8)
+        row[3].set_title(f"occlusion: red = masking helps the true breed\\nbg share {r.occ_bg_share:.0%}", fontsize=8)
+        for a in row:
+            a.axis("off")
+    cam.remove()
+    fig.tight_layout()
+    save(fig, "fig19_occlusion_examples")
+
+    cv = pd.read_csv(OUT / "occlusion_curves.csv")
+    fig, axes = plt.subplots(1, 2, figsize=(11, 3.8), sharey=True)
+    styles = {"occ": ("occlusion order", INK, "-"), "cam": ("Grad-CAM order (wrong breed)", "#c48a12", "-"),
+              "camcontrast": ("Grad-CAM wrong − true", "#c48a12", ":"), "random": ("random order", "#9a9994", "--")}
+    for ax, region in zip(axes, ("bg", "pet")):
+        for m, lw in zip(OCC_MODELS, (2, 1)):
+            for key, (lab, col, ls) in styles.items():
+                c = cv[(cv.model == m) & (cv.curve == f"{region}_{key}")]
+                if len(c):
+                    ax.plot(100 * c.frac, 100 * c.correct, ls, color=col, lw=lw,
+                            label=f"{lab} ({m.split('_')[1]})" if region == "bg" else None)
+        ax.set_xlabel(f"{'Background' if region == 'bg' else 'Pet'} patches masked (%)")
+        ax.set_title(f"Masking {'background' if region == 'bg' else 'pet'} patches")
+    axes[0].set_ylabel("True breed restored (% of flipped images)")
+    axes[0].legend(fontsize=7)
+    fig.tight_layout()
+    save(fig, "fig20_restoration")
+'''),
+    md("## Tables for the report and push"),
+    code('''
+import shutil
+from bgbias.github_sync import RESULT_PATHS, push
+
+shutil.copytree(OUT, OUT_DRIVE, dirs_exist_ok=True)
+shutil.copytree(FIG_DIR, DRIVE_ROOT / "figures", dirs_exist_ok=True)
+subprocess.run([sys.executable, f"{REPO_DIR}/tools/make_feedback_tables.py"], check=True)
+push(REPO_DIR, "Feedback experiments: prospective probe test, K backgrounds + paste-back, occlusion vs Grad-CAM",
+     paths=tuple(RESULT_PATHS) + ("report/tables",))
+'''),
+])
+
+(OUT / "11_feedback.ipynb").write_text(json.dumps(feedback_nb, indent=1, ensure_ascii=False))
+print("ok 11")

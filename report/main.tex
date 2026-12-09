@@ -32,13 +32,19 @@
 \newcommand{\E}{\mathbb{E}}
 \newcommand{\1}{\mathbf{1}}
 \input{tables/numbers}
+\input{tables/numbers_probe}
+% Numbers of notebook 11 (feedback experiments): tools/make_feedback_tables.py writes numbers_feedback.tex once the
+% notebook has run; until then every number is \pending and the result paragraphs are replaced by a status note.
+\newcommand{\pending}{\textcolor{gray}{[nb.\,11]}}
+\IfFileExists{tables/numbers_feedback.tex}{\input{tables/numbers_feedback}}{\input{tables/numbers_feedback_pending}}
+\newcommand{\iffbresult}[3]{\IfFileExists{tables/#1}{#2}{#3}}
 \makeatletter\let\tableinput\@@input\makeatother
 
 \title{\textbf{Background Bias in Image Classification:}\\
 Does a Breed Classifier Look at the Animal or at the Background?}
 \author{Amina Abdikalyk \and Islam Sanatbek \and Tomiris Rakymbay \and Assylkhan Tleubayev\\[4pt]
 \small CSCI 494: Deep Learning \quad\textbullet\quad code: \url{https://github.com/mundmina/dl_project}}
-\date{November 2026}
+\date{December 2026}
 
 \begin{document}
 \maketitle
@@ -62,9 +68,17 @@ Linear probes show that swap training removes most background-scene information 
 region-level Shapley attribution shows that it cuts the harm a foreign scene does to the true-class log-probability from
 \shapBgASwap{} to \shapBgBSwap{} nats. The
 background-only condition stays close to chance for ResNet-18, so the model is \emph{distracted} by unfamiliar
-backgrounds rather than reading the breed off the background. Finally, the same remedy transfers to two settings
+backgrounds rather than reading the breed off the background. The remedy does not need human masks: trained with
+automatic DeepLabV3 masks it is as robust as with the annotated trimaps. It transfers to two settings
 it was not designed on: real photographs from Stanford Dogs, and the Waterbirds shortcut benchmark, where it raises
-worst-group accuracy from $65\%$ to $80\%$.
+worst-group accuracy from $65\%$ to $80\%$. Finally, following the course feedback, we test whether the background
+probe predicts sensitivity on models it was not fitted on. Fitted on nine ResNet-18 variants ($r=\probeRfit$) and
+applied to eight models with other architectures or initialisation, it orders them only moderately
+(Spearman $\rho=\probeRho$), always ranks a model without swap above the same architecture with swap, but names the
+wrong model as the most sensitive: the raw amount of scene information is not comparable across architectures.
+We add three experiments with fixed success criteria (one pet on ten backgrounds with a paste-back control, occlusion
+of pet and background parts compared with Grad-CAM, and a prospective probe test on new architectures); their code is
+in the repository (notebook 11).
 \end{abstract}
 
 \tableofcontents
@@ -111,6 +125,8 @@ plausible one.
   background?
   \item Does a remedy learned on synthetic composites transfer to real photographs and to a standard shortcut
   benchmark?
+  \item Can a cheap diagnostic that needs no accuracy on swapped images (the background probe) tell in advance which
+  model will be most sensitive to the background? (Added after the course feedback, Section~\ref{sec:feedback}.)
 \end{enumerate}
 
 \paragraph{Hypotheses (written down before training).}
@@ -130,7 +146,10 @@ scene categories that never occur in training. (ii) A comparison of 17 trained c
 (iv) Mechanistic analyses: per-breed gaps, Grad-CAM, region-level Shapley attribution (how much of each decision comes
 from the pet and how much from the background), Integrated Gradients, and linear probes of background information in
 the features.
-(v) Two transfer studies: an external test on real photos (Stanford Dogs) and a case study on Waterbirds.
+(v) Two transfer studies: an external test on real photos (Stanford Dogs) and a case study on Waterbirds, and a test
+of the remedy with automatic and deliberately degraded masks.
+(vi) Follow-up analyses requested in the course feedback (Section~\ref{sec:feedback}): a held-out test of the probe as
+a predictor of background sensitivity, and three further experiments with success criteria stated before they are run.
 
 %======================================================================
 \section{Related work}
@@ -152,6 +171,10 @@ group labels. Our remedy needs foreground masks instead of group labels.
 Mixed-Rand training in \cite{xiao2021noise}), or generic augmentation such as CutMix \cite{yun2019cutmix}.
 Loss-side fixes change what the model is rewarded for: ``Right for the Right Reasons'' \cite{ross2017rrr} penalises
 input gradients on regions annotated as irrelevant. We compare both families under one protocol.
+
+\textbf{Explanations and their checks.} Occlusion \cite{zeiler2014visualizing} measures how the output changes when
+a region is removed; deletion curves \cite{petsiuk2018rise} turn this into a score for a heat map. We use both to test
+Grad-CAM on the images whose prediction flips (Section~\ref{sec:occlusion}).
 
 \textbf{Tools.} ResNet \cite{he2016resnet}, ConvNeXt \cite{liu2022convnext}, Swin Transformer \cite{liu2021swin}, all
 pretrained on ImageNet \cite{deng2009imagenet}; Places365 \cite{zhou2018places}; HOG \cite{dalal2005hog}; Grad-CAM
@@ -958,11 +981,346 @@ worst-group accuracy to $80.5\pm3.9\%$ ($+15$\pp), the average accuracy to $94.1
 from $84.6$ to $93.1\%$, while the majority groups stay at $93$--$99\%$ (Table~\ref{tab:wb}, Fig.~\ref{fig:wb}). It also
 makes training far more stable: the worst-group std falls from $10.5$ to $3.9$\pp.
 
+\subsection{Does the remedy need perfect masks?}\label{sec:masks}
+\begin{table}[h]
+\centering\small
+\setlength{\tabcolsep}{4pt}
+\begin{adjustbox}{max width=\linewidth}
+\begin{tabular}{lcccccc}
+\toprule
+Training mask (ResNet-18, $p=0.5$) & IoU with trimap & Original (\%) & Swapped (\%) & Gap (p.p.) & Flip (\%) &
+Gap $-$ gap of B [95\% CI] \\
+\midrule
+\tableinput tables/mask_robustness.tex 
+\bottomrule
+\end{tabular}
+\end{adjustbox}
+\caption{Model B retrained with worse masks for the training-time swap (3 seeds each). Every test condition still uses
+the human trimaps, so the rows are directly comparable with Table~\ref{tab:main}. Last column: paired bootstrap over
+test images against B with the human trimap.}
+\label{tab:masks}
+\end{table}
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.9\textwidth]{fig14_mask_robustness}
+\caption{Gap (left) and original accuracy (right) of B trained with different masks; whiskers: std over 3 seeds.}
+\label{fig:masks}
+\end{figure}
+Model B cuts the pet out with the human trimap, which real datasets rarely have. We retrained B with four worse
+training masks: masks from a pretrained DeepLabV3 (VOC classes cat and dog, no annotation at all), the trimap dilated
+(a ring of the original background travels with the pet into every composite), the trimap eroded (the fur edge is cut
+off) and the pet's bounding box. All four keep almost the whole benefit (Table~\ref{tab:masks}, Fig.~\ref{fig:masks}):
+the gap is $0.4$--$0.9$\pp{} against $2.8$\pp{} for A, no variant differs from B with human masks by more than
+$0.3$\pp, and every confidence interval includes zero (the box mask only just). The automatic DeepLabV3 masks are as
+good as the human ones ($0.4$ vs $0.5$\pp). The coarsest masks cost a little stability: with box masks the flip rate
+is $5.4\%$ instead of $3.7\%$, consistent with a rectangle that carries part of the old background into every
+training composite. So the remedy needs a rough segmentation, not annotation, which is also how it was applied to
+Waterbirds.
+
 \subsection{Validation versus test}
 Validation accuracies (Table~\ref{tab:training}) are 2.5--4\pp{} higher than test accuracies for the pretrained
 models (e.g.\ ResNet-18 A $92.9\%$ vs $89.7\%$) and 6--10\pp{} for the scratch models. Two reasons: the checkpoint was \emph{selected} on validation (selection bias),
 and the validation set is small (552 images, $\pm1.1$\pp{} binomial standard error). The ranking of models and the
 A/B gaps are the same on validation and test, which is the evidence that the test results are not a fluke of one split.
+
+%======================================================================
+\section{Follow-up experiments requested in the course feedback}\label{sec:feedback}
+%======================================================================
+The feedback on the project asked for three things: (1) test whether the background probe predicts sensitivity on a
+model outside the nine ResNet-18 variants, ideally before that model's accuracy on swapped images is known; (2) put
+the same pet on several backgrounds, with a control in which the pet is cut out and pasted back onto its own
+background, to measure the effect of the editing process itself; (3) for images whose prediction changes, mask parts
+of the pet and of the background separately and compare the change in the breed score with what Grad-CAM highlights.
+
+\paragraph{Status.} \iffbresult{fb_multibg.tex}{All analyses in this section were run; the numbers come from
+\texttt{results/feedback/} through \texttt{tools/make\_feedback\_tables.py}.}{Section~\ref{sec:probe-heldout} is
+complete: it uses only results that already exist (\texttt{tools/probe\_prediction.py}). The prospective probe test
+(Section~\ref{sec:probe-prospective}) and Sections~\ref{sec:multibg}--\ref{sec:occlusion} need the trained checkpoints
+and the image data; their code is in the repository (\texttt{notebooks/11\_feedback.ipynb}, about 1.5\,h on a T4,
+tested end to end on synthetic data) and the result paragraphs below are filled in automatically once the notebook
+has run. The hypotheses and the criteria that decide them are fixed here, before the runs.}
+
+\subsection{Does the probe predict sensitivity on models it was not fitted on?}\label{sec:probe-heldout}
+\begin{figure}[t]
+\centering
+\includegraphics[width=\textwidth]{fig16_probe_heldout}
+\caption{Left: probe accuracy against the measured gap. Gray points: the nine ResNet-18 variants the line was fitted
+on. Coloured points: the eight held-out models (circle = A, square = B); vertical segments join each held-out model
+to the gap the line predicts for it. Right: measured and predicted gap of the held-out models, sorted by the measured
+gap.}
+\label{fig:probe-heldout}
+\end{figure}
+\begin{table}[t]
+\centering\small
+\begin{subtable}{\textwidth}\centering
+\input{tables/probe_heldout.tex}
+\caption{Held-out models, sorted by measured gap (gaps in p.p.)}\label{tab:probe-heldout}
+\end{subtable}\\[6pt]
+\begin{subtable}{\textwidth}\centering
+\begin{adjustbox}{max width=\linewidth}
+\input{tables/probe_predictors.tex}
+\end{adjustbox}
+\caption{Diagnostics compared (first row = the pre-specified test)}\label{tab:probe-predictors}
+\end{subtable}
+\caption{Held-out test of the probe. ``$r$ fit'': Pearson correlation on the nine ResNet-18 variants; ``$\rho$
+held-out'': Spearman correlation between predicted and measured gap on the eight held-out models; $p$: exact one-sided
+permutation test over all $8!$ orderings; ``Worst found'': is the model predicted to suffer most the one that suffers
+most (otherwise the predicted rank of the true worst model); MAE in p.p. The rows below the line were chosen after
+the first row was evaluated and are exploratory; the Shapley row is fitted on the seven ResNet-18 variants that have a
+Shapley value (no $p=0.25$, $p=1$).}
+\label{tab:probe}
+\end{table}
+
+\paragraph{Why the question matters.} Across the nine ResNet-18 variants the probe accuracy correlates with the gap
+($r=\probeRfit$). That is a weak basis for a diagnostic: within one architecture everything that could change the
+scale of the probe (feature dimension, pretraining, how much scene information the network starts with) is held
+fixed. A diagnostic is useful only if it ranks models it has not been calibrated on.
+
+\paragraph{Protocol.} The predictor is the one shown in the presentation, fixed before this test: a straight line
+$\widehat{\gap}=a+b\cdot\text{probe}$ fitted on the nine ResNet-18 variants ($b=\probeSlope$\pp{} of gap per
+percentage point of scene accuracy) and applied unchanged to the eight held-out models (ResNet-18 scratch, ResNet-50,
+ConvNeXt-T and Swin-T, each A and B). The probe needs swapped images, whose scene labels it predicts, but it never
+compares a prediction with a breed label, so it can be computed before any swapped accuracy is measured. We ask
+whether the predicted ranking matches the measured one, whether the model predicted to suffer most is the one that
+does, and whether A is ranked above B within each architecture. This test is \emph{retrospective}: the gaps of the
+eight models had been measured before this analysis (Table~\ref{tab:arch}); the predictor does not use them, but we
+knew them. Section~\ref{sec:probe-prospective} gives the prospective version.
+
+\paragraph{Result: the ranking transfers partly, the worst model is missed.} The predicted and measured gaps agree in
+rank only moderately: Spearman $\rho=\probeRho$ (Kendall $\tau=\probeTau$, exact $p=\probeP$), and \probeConc\% of
+the 28 pairs of held-out models are ordered correctly (Table~\ref{tab:probe-heldout}, Fig.~\ref{fig:probe-heldout}).
+Among the pretrained A models the order is partly right: Swin-T A and ConvNeXt-T A get exactly their measured ranks
+(2 and 3). Within every held-out architecture A is predicted to suffer more than B, which is correct (\probeWithin{}
+of 4). But the line names \probePredWorst{} as the model that will suffer most (predicted \probePredRfifty\pp,
+measured \probeMeasRfifty\pp), while the model that suffers most by far, \probeActWorst{} (gap \probeMeasScratchA\pp),
+is predicted to lose only \probePredScratchA\pp{} and is ranked \probeRankWorst{}th. The mean absolute error,
+\probeMAE\pp, is as large as most of the gaps themselves, and for two B models the line extrapolates below zero. With
+the flip rate as the target the agreement is weaker ($\rho=\probeRhoFlip$). So the answer to the feedback question is
+\emph{no}: with the probe as presented we would not have predicted which model suffers most.
+
+\paragraph{Why it fails.} Both misses have one cause: the probe measures scene information in absolute terms, and how
+much scene information a network has depends on where it started. ResNet-50 starts from ImageNet features from which
+$15.9\%$ of scenes can be decoded and keeps \probeRfifty\% after fine-tuning, more than ResNet-18 A, yet its breed
+evidence is strong (91.7\% accuracy), so the scene rarely tips a decision. The scratch model starts from random
+features ($2.5\%$) and its features carry little of anything, the scene included (\probeScratchA\%), but its breed
+evidence is weak ($50\%$ accuracy), so small shifts flip many decisions. Within one architecture these factors are
+constant, which is why the correlation looked strong on the nine ResNet-18 variants.
+
+\paragraph{Exploratory: what would have worked.} After seeing this result we compared other diagnostics that need no
+accuracy on swapped images (Table~\ref{tab:probe-predictors}). Dividing the probe by the probe of the same network
+before fine-tuning (``retained scene information'') gives exactly the same fit on the nine ResNet-18 variants, which
+all start from the same weights, so the fit set cannot distinguish the two versions. On the held-out models the
+relative version names scratch A as the worst model (it ends with more scene information than it started with: ratio
+\retScratchA, against \retResnetA{} for ResNet-18 A) and ranks them somewhat better ($\rho=\retRho$, $p=\retP$), but it
+trades one error for another: it predicts $5.4$\pp{} for scratch B, which loses $0.7$\pp, and still places ResNet-50 A
+above Swin-T A. Its agreement with the flip rate is high ($\rho=0.90$), because scratch B, although its net gap is small,
+changes $21.6\%$ of its predictions. The background share of the region Shapley attribution on original images and the gap on fg-only
+images also find scratch A ($\rho=0.74$ and $0.76$). Accuracy on original images alone (weaker models suffer more)
+finds scratch A but orders the rest poorly ($\rho=\errRho$), and bg-only accuracy has no predictive value. These
+diagnostics were chosen after the main test, six were compared on eight models, and the $p$-values are not corrected
+for that; they are hypotheses for the prospective test, not findings.
+
+\subsubsection{Prospective version}\label{sec:probe-prospective}
+\paragraph{Design.} Notebook 11 trains architectures that neither predictor has seen, with the same recipe as all
+other pretrained models: EfficientNet-B0 \cite{tan2019efficientnet}, MobileNetV3-Large \cite{howard2019mobilenetv3},
+DenseNet-121 \cite{huang2017densenet} and ViT-B/16 \cite{dosovitskiy2021vit} as A, and EfficientNet-B0 and ViT-B/16
+also as B. During training the swapped validation accuracy is switched off (\texttt{monitor\_swapped: false}), so no
+swapped accuracy of these models exists before the prediction. Both predictors are frozen with the coefficients of
+Table~\ref{tab:probe-predictors}: the line $\widehat{\gap}=-1.38+0.84\cdot\text{probe}$ and the relative version
+$\widehat{\gap}=-1.38+8.64\cdot\text{probe}/\text{probe}_{\text{before}}$ (gap and probe in \%). The probe of each new
+model and of its ImageNet initialisation is computed, the predicted gaps are written to
+\texttt{results/feedback/prospective\_predictions.csv} and pushed to GitHub (the commit time records the order), and
+only then are the new models evaluated on swapped images. The question is the one in the feedback: is the model
+predicted to suffer most the one that suffers most?
+
+\iffbresult{fb_prospective.tex}{%
+\begin{table}[h]
+\centering\small
+\begin{adjustbox}{max width=\linewidth}
+\input{tables/fb_prospective.tex}
+\end{adjustbox}
+\caption{Prospective test on new architectures: probe (\%), probe of the ImageNet initialisation, gaps predicted by
+the two frozen predictors and measured gap (p.p.).}
+\label{tab:prospective}
+\end{table}
+\paragraph{Result.} Over the \fbProsN{} new models the line reaches Spearman $\rho=\fbProsRhoProbe$ (MAE
+\fbProsMAEProbe\pp) and the relative predictor $\rho=\fbProsRhoRet$ (MAE \fbProsMAERet\pp). The model that suffers
+most is \fbProsWorstMeas; the line predicted \fbProsWorstProbe{} (correct: \fbProsHitProbe), the relative predictor
+\fbProsWorstRet{} (correct: \fbProsHitRet). The order of A and B within an architecture was predicted correctly in
+\fbProsWithin{} pairs (Table~\ref{tab:prospective}).}{%
+\paragraph{Result.} Pending: filled in by notebook 11, part A.}
+
+\subsection{One pet on ten backgrounds, and a paste-back control}\label{sec:multibg}
+\paragraph{Why.} The swapped condition gives every pet one random scene. One draw cannot tell whether a flip belongs
+to the pet (an ambiguous pet that flips on almost any scene) or to that scene. And the fg-only control removes the
+background instead of keeping it, so it controls the cut, not everything else a swap does to the image.
+
+\paragraph{Design.} Every one of the 3{,}669 test pets is shown on $K=10$ scenes from 10 different categories of the
+test pool (never seen in training); slot 0 is the pet's background in the main swapped condition, so slot 0
+reproduces Table~\ref{tab:main} exactly (the notebook checks this). Four controls are added:
+\begin{itemize}
+  \item \textbf{Paste-back, exact:} the soft-alpha cut-out composited onto its own, untouched photo. This runs the
+  compositing code alone; the result differs from the original by at most one grey level (rounding).
+  \item \textbf{Paste-back, inpainted:} the pet region (dilated by 7\,px) is removed from the photo and filled by
+  inpainting \cite{telea2004inpainting}; then the pet is pasted back with the same soft mask. The seam now mixes the pet
+  with pixels that were not there, as in a swap.
+  \item \textbf{Paste-back at Places resolution:} as before, but the inpainted photo is resampled to the detail a
+  $256$-px Places365 scene has after being scaled to cover the photo. This view goes through every step of a swap
+  except that the scene is the pet's own.
+  \item \textbf{Background with the pet inpainted away:} the silhouette-free background-only control that the
+  Discussion asks for.
+\end{itemize}
+With $\bar\acc_{\text{swap}}$ the accuracy averaged over the 10 scenes and $\acc_{\text{pb}}$ the accuracy on the
+paste-back at Places resolution, the drop splits into two parts:
+\begin{equation}
+\acc_{\text{orig}}-\bar\acc_{\text{swap}}
+=\underbrace{(\acc_{\text{orig}}-\acc_{\text{pb}})}_{\text{editing process}}
++\underbrace{(\acc_{\text{pb}}-\bar\acc_{\text{swap}})}_{\text{new scene content}}.
+\end{equation}
+Per pet, let $F_i\in\{0,\dots,K\}$ be the number of scenes on which its prediction changes. If flips struck pets at
+random with one common probability $q$, $F_i$ would be binomial; the dispersion index
+$D=\mathrm{Var}(F_i)/\big(Kq(1-q)\big)$ is 1 in that case and much larger than 1 if a few pets flip on many scenes and
+most on none. We also report the accuracy on the worst of the 10 scenes (the pet is right on all of them), the share of
+pets that flip on at least one scene, and the accuracy lost per scene category. Confidence intervals: paired bootstrap
+over pets (2{,}000 resamples) on seed-averaged per-pet values. All 17 configurations $\times$ 3 seeds are evaluated.
+
+\paragraph{Hypotheses and criteria (fixed before the run).}
+\begin{itemize}
+  \item[\textbf{H4.}] The drop of ResNet-18 A is caused by the new scene, not by the editing: the 95\% CI of
+  (scene part $-$ editing part) lies above 0.
+  \item[\textbf{H5.}] Background fragility is a property of the pet: for ResNet-18 A the 95\% CI of $D$ lies above 1;
+  and B lowers the share of pets that flip on at least one scene (CI of A$-$B above 0).
+  \item[\textbf{H6.}] The above-chance bg-only accuracy of strong models comes from the silhouette: for ConvNeXt-T A and
+  Swin-T A, accuracy on bg-only (gray silhouette) is higher than on the inpainted background (CI above 0 for both).
+\end{itemize}
+
+\iffbresult{fb_multibg.tex}{%
+\begin{table}[h]
+\centering\small
+\setlength{\tabcolsep}{3pt}
+\begin{adjustbox}{max width=\linewidth}
+\input{tables/fb_multibg.tex}
+\end{adjustbox}
+\caption{The same pet on 10 backgrounds (accuracies and gaps in \%/p.p., mean over 3 seeds; 95\% CI in brackets).
+Paste-back = the pet pasted back onto its inpainted photo at Places resolution. Editing gap = original $-$ paste-back;
+scene gap = paste-back $-$ mean over the 10 swaps. Dispersion: see text.}
+\label{tab:multibg}
+\end{table}
+\IfFileExists{figures/fig17_multibg.png}{\begin{figure}[h]
+\centering
+\includegraphics[width=\textwidth]{fig17_multibg}
+\caption{Left: the drop split into the editing part (gray) and the new-scene part, for A and B of each architecture.
+Right: on how many of the 10 scenes the prediction of a pet changes (ResNet-18 A vs B, all seeds, log scale).}
+\label{fig:multibg}
+\end{figure}}{}
+\IfFileExists{figures/fig18_multibg_example.png}{\begin{figure}[h]
+\centering
+\includegraphics[width=\textwidth]{fig18_multibg_example}
+\caption{One test pet on its original photo, pasted back, and on six of its ten scenes, with the predictions of
+ResNet-18 A and B (seed 0; red = A wrong).}
+\label{fig:multibg-example}
+\end{figure}}{}
+\paragraph{Editing vs scene.} For ResNet-18 A the editing process costs \fbEditA\pp{} [\fbEditALo, \fbEditAHi] and the
+new scene \fbSceneA\pp{} [\fbSceneALo, \fbSceneAHi]; the CI of their difference is [\fbSmeALo, \fbSmeAHi], so H4 is
+\fbHfourVerdict. The exact paste-back changes A's accuracy by \fbExactA\pp{} and the inpainted paste-back at full
+resolution by \fbInpaintA\pp. For B the two parts are \fbEditB{} and \fbSceneB\pp. The largest editing effect of any
+configuration is \fbEditMax\pp{} (\fbEditMaxModel; Table~\ref{tab:multibg}).
+
+\paragraph{Pets, not scenes.} Averaged over 10 scenes, A's swapped accuracy is \fbSwapMeanA\% (B: \fbSwapMeanB\%), but
+only \fbWorstA\% of pets are right on all ten (B: \fbWorstB\%; difference B$-$A \fbWorstDiff\pp{} [\fbWorstDiffLo,
+\fbWorstDiffHi]). \fbNeverA\% of pets never change their prediction for A, \fbHalfA\% change it on at least half of the
+scenes, and the 10\% most fragile pets produce \fbTopTenA\% of all flips. The dispersion index is \fbDispA{}
+[\fbDispALo, \fbDispAHi] for A and \fbDispB{} for B, and B lowers the share of pets that flip on at least one scene from
+\fbFlipAnyA\% to \fbFlipAnyB\% (difference \fbFlipAnyDiff\pp{} [\fbFlipAnyDiffLo, \fbFlipAnyDiffHi]). H5 is
+\fbHfiveVerdict{} for the dispersion and \fbHfiveBVerdict{} for the effect of B.
+
+\paragraph{Which scenes hurt.} \iffbresult{fb_categories.tex}{The most harmful scene category for A is
+\emph{\fbCatTop} (\fbCatTopHarm\pp{} lost; Table~\ref{tab:categories}). The harm of a category correlates between A and
+B with Spearman $\rho=\fbCatCorrAB$ and between ResNet-18 A and ConvNeXt-T A with $\rho=\fbCatCorrArch$.
+\begin{table}[h]
+\centering\small
+\input{tables/fb_categories.tex}
+\caption{The six test-pool scene categories that cost ResNet-18 A the most accuracy (p.p., original $-$ swapped on
+that scene, mean over seeds).}
+\label{tab:categories}
+\end{table}}{}
+
+\paragraph{Silhouette.} ConvNeXt-T A reaches \fbBgOnlyConv\% on bg-only and \fbBgInpConv\% on the inpainted background
+(difference \fbSilConv\pp{} [\fbSilConvLo, \fbSilConvHi]); Swin-T A \fbBgOnlySwin\% vs \fbBgInpSwin\% (\fbSilSwin\pp{}
+[\fbSilSwinLo, \fbSilSwinHi]). H6 is \fbSilVerdict.}{%
+\paragraph{Result.} Pending: filled in by notebook 11, part B.}
+
+\subsection{Masking parts of the pet and of the background, compared with Grad-CAM}\label{sec:occlusion}
+\paragraph{Why.} Grad-CAM put the same $\approx80\%$ of its mass on the pet for A and B (Table~\ref{tab:gradcam}),
+although A flips more than twice as often. A heat map shows where the gradient of the predicted class is large, not
+what would change the decision. Occlusion \cite{zeiler2014visualizing} measures the latter directly.
+
+\paragraph{Design.} We take every test image that a ResNet-18 run classifies correctly on the original and wrongly on
+the swapped background (per seed of A: 159, 206 and 172 images, capped at 150, i.e.\ 450 in total; B: 57, 70 and 67).
+On the swapped image $\tilde x$ with true breed $y$ and predicted (wrong) breed $\hat y$, each of the $14\times14$
+patches $P$ of $16\times16$ pixels is replaced by the neutral gray, one at a time:
+\begin{equation}
+o_c(P)=\log p(c\mid\tilde x)-\log p(c\mid\tilde x\text{ with }P\text{ gray}),\qquad c\in\{y,\hat y\}.
+\end{equation}
+$o_{\hat y}(P)>0$ means that $P$ supports the wrong breed; $g(P)=o_{\hat y}(P)-o_y(P)$ is how far masking $P$ alone moves
+$\log p(y)-\log p(\hat y)$ towards the truth. A patch counts as pet if at least half of it is pet in the trimap.
+Grad-CAM of $\hat y$ is averaged over the same patches. We compare (i) the share of the wrong-breed evidence that lies on
+the background according to occlusion (positive $o_{\hat y}$) and according to Grad-CAM; (ii) the rank agreement of the
+two maps over patches (Spearman, top-10 overlap); (iii) a restoration test in the spirit of deletion curves
+\cite{petsiuk2018rise}: background patches are grayed in the order given by occlusion ($g$), by Grad-CAM of $\hat y$, by
+Grad-CAM of $\hat y$ minus Grad-CAM of $y$, or at random, and after $0,5,\dots,100\%$ of them we record whether the true
+breed is back; the area under that curve (AUC) summarises it. The same is done for pet patches. (iv) Whole regions: the
+entire background or the entire pet grayed at pixel precision. CIs: bootstrap over images.
+
+\paragraph{Hypotheses and criteria (fixed before the run).}
+\begin{itemize}
+  \item[\textbf{H7.}] Grad-CAM underestimates how much of a flip the background causes: for ResNet-18 A the background
+  share of the wrong-breed evidence is larger by occlusion than by Grad-CAM (CI of the difference above 0).
+  \item[\textbf{H8.}] Grad-CAM does not point to the background regions that cause the flip: restoring the true breed
+  by masking background patches in occlusion order is faster than in Grad-CAM order (CI of the AUC difference above 0).
+  Occlusion is expected to win partly by construction, since it measures the output change of each patch directly, so
+  we also report how much of its advantage over a random order Grad-CAM recovers:
+  $(\mathrm{AUC}_{\text{CAM}}-\mathrm{AUC}_{\text{rand}})/(\mathrm{AUC}_{\text{occ}}-\mathrm{AUC}_{\text{rand}})$.
+\end{itemize}
+
+\iffbresult{fb_occlusion.tex}{%
+\begin{table}[h]
+\centering\small
+\begin{adjustbox}{max width=\linewidth}
+\input{tables/fb_occlusion.tex}
+\end{adjustbox}
+\caption{Occlusion vs Grad-CAM on images that the model gets right on the original and wrong on the swapped
+background (all seeds pooled).}
+\label{tab:occlusion}
+\end{table}
+\IfFileExists{figures/fig19_occlusion_examples.png}{\begin{figure}[p]
+\centering
+\includegraphics[width=\textwidth]{fig19_occlusion_examples}
+\caption{Flipped images of ResNet-18 A (seed 0): original, swapped image with the pet outline, Grad-CAM of the wrong
+breed, and the occlusion map $g(P)$ (red = graying this patch moves the decision back towards the true breed). Top two
+rows: flips with the largest background share of occlusion evidence; bottom two: the smallest.}
+\label{fig:occlusion}
+\end{figure}}{}
+\IfFileExists{figures/fig20_restoration.png}{\begin{figure}[h]
+\centering
+\includegraphics[width=\textwidth]{fig20_restoration}
+\caption{Restoration test: share of flipped images whose true breed comes back as background (left) or pet (right)
+patches are grayed in occlusion order, Grad-CAM order or random order. Thick lines: A; thin: B.}
+\label{fig:restoration}
+\end{figure}}{}
+\paragraph{Result.} On \fbOccNA{} flipped images of A, Grad-CAM puts \fbCamBgA\% of the wrong-breed mass on the
+background and occlusion finds \fbOccBgA\% of the wrong-breed evidence there (difference \fbOccMinusCamA\pp{}
+[\fbOccMinusCamALo, \fbOccMinusCamAHi]); H7 is \fbHsixaVerdict. On the same images before the swap the two methods put
+\fbOrigCamBgA\% and \fbOrigOccBgA\% of the true-breed evidence on the background. The maps agree weakly over patches
+(Spearman \fbRhoA; background patches \fbRhoBgA, pet patches \fbRhoPetA; top-10 overlap \fbTopTenOvA\%). Graying the
+whole background restores the true breed on \fbRestoreBgA\% of the flipped images, graying the whole pet on
+\fbRestorePetA\%; a single background patch is enough on \fbOneBgA\%, a single pet patch on \fbOnePetA\%. In the
+restoration test the AUC is \fbAucOccA\% with occlusion order, \fbAucCamA\% with Grad-CAM order (\fbAucCamContrastA\%
+with the contrast) and \fbAucRandA\% at random (CI of occlusion $-$ Grad-CAM [\fbAucDiffALo, \fbAucDiffAHi]); Grad-CAM
+recovers \fbGcEffA\% of occlusion's advantage over random. H8 is \fbHsixbVerdict. For B (\fbOccNB{} images) the
+background share is \fbCamBgB\% by Grad-CAM and \fbOccBgB\% by occlusion (difference \fbOccMinusCamB\pp{}
+[\fbOccMinusCamBLo, \fbOccMinusCamBHi]).}{%
+\paragraph{Result.} Pending: filled in by notebook 11, part C.}
 
 %======================================================================
 \section{Discussion}\label{sec:discussion}
@@ -993,8 +1351,18 @@ It also competes with the classification loss: at $\lambda=10$ the model gives u
 \paragraph{Why bg-only is above chance for strong models.} Bg-only images keep the shape of the pet as a gray
 silhouette. Ears, tail and body proportions are informative for breed (e.g.\ Basset hound vs Pomeranian). A
 strong model can recognise some breeds from the silhouette alone. B does not lower bg-only for ConvNeXt-T
-($9.6\to9.2\%$), which is what we expect if the information is shape, since swapping preserves the shape. A
-silhouette-free control (e.g.\ inpainting the pet region) would separate shape from context; we leave it to future work.
+($9.6\to9.2\%$), which is what we expect if the information is shape, since swapping preserves the shape. The
+silhouette-free control (the pet region inpainted instead of painted gray) is part of the follow-up experiments
+(Section~\ref{sec:multibg}, H6).
+
+\paragraph{What the probe can and cannot predict.} The probe is a good \emph{relative} diagnostic: within an
+architecture, more scene information in the features goes with a larger gap, and it ranks A above B for every
+architecture. It is not an \emph{absolute} one: the amount of decodable scene information depends on the initial
+features and on how strong the breed evidence is, so a ResNet-50 with rich ImageNet scene features looks more
+background-dependent than it is, and a weak scratch model looks less (Section~\ref{sec:probe-heldout}). A diagnostic
+that is compared across architectures needs a reference point of its own network, such as the probe before
+fine-tuning, or has to be paired with a measure of how close the decisions are to a boundary. Whether the relative
+version holds up is exactly what the prospective test decides.
 
 \paragraph{Is there a price?} On original images, no: B matches A within the seed spread for every pretrained
 architecture, and improves the scratch model. Costs are elsewhere: training needs foreground masks (available here,
@@ -1029,6 +1397,12 @@ honest exception.
   \item \textbf{ImageNet overlap} with Stanford Dogs inflates absolute external accuracies (but not the A--B comparison).
   \item \textbf{Scope.} One dataset family per question, one remedy family; no comparison with group-DRO or
   last-layer retraining on Waterbirds.
+  \item \textbf{Held-out probe test.} Eight held-out models, of which only four are distinct A/B pairs, give a coarse
+  rank correlation; the test is retrospective, and the better-performing normalised diagnostics were found after the
+  fact. The prospective test (Section~\ref{sec:probe-prospective}) uses one seed per new model.
+  \item \textbf{Paste-back control.} Inpainting a large hole produces a smooth fill rather than the true hidden
+  background; it reproduces the seam of a swap, not the exact pixels. The occlusion analysis uses a $16\times16$ grid
+  and the same gray as fg-only, which the models never saw in training.
 \end{itemize}
 
 %======================================================================
@@ -1040,7 +1414,10 @@ scenes, and for near-identical breeds that is enough to flip the decision. Repla
 images by random scenes, already for a quarter of them, removes this sensitivity for every architecture we tried,
 costs no accuracy, strips background information out of the learned features, and works better than gray or blurred
 backgrounds, CutMix or a saliency penalty. The same simple fix transfers to real photographs and raises worst-group
-accuracy on the Waterbirds shortcut benchmark from $65\%$ to $80\%$. The broader lesson for shortcut learning: test
+accuracy on the Waterbirds shortcut benchmark from $65\%$ to $80\%$; it works as well with automatic masks as with
+human ones. A linear probe of background information explains differences between training strategies of one network,
+but it does not transfer as an absolute score to other architectures: it would not have told us in advance which model
+suffers most. The broader lesson for shortcut learning: test
 accuracy alone hides the problem; you have to break the correlation on purpose to see it, and if you can separate
 object from context (with masks or a segmentation model), randomising the context is a cheap and effective remedy.
 
@@ -1080,6 +1457,13 @@ evaluation metrics, error analysis. Assylkhan Tleubayev: training pipeline, mode
 \bibitem{selvaraju2017gradcam} R.~R.~Selvaraju, M.~Cogswell, A.~Das, R.~Vedantam, D.~Parikh, and D.~Batra. Grad-CAM: Visual explanations from deep networks via gradient-based localization. In \emph{ICCV}, 2017.
 \bibitem{wah2011cub} C.~Wah, S.~Branson, P.~Welinder, P.~Perona, and S.~Belongie. The Caltech-UCSD Birds-200-2011 dataset. Technical report CNS-TR-2011-001, Caltech, 2011.
 \bibitem{xiao2021noise} K.~Xiao, L.~Engstrom, A.~Ilyas, and A.~Madry. Noise or signal: The role of image backgrounds in object recognition. In \emph{ICLR}, 2021.
+\bibitem{tan2019efficientnet} M.~Tan and Q.~V.~Le. EfficientNet: Rethinking model scaling for convolutional neural networks. In \emph{ICML}, 2019.
+\bibitem{howard2019mobilenetv3} A.~Howard, M.~Sandler, G.~Chu, L.-C.~Chen, B.~Chen, M.~Tan, W.~Wang, Y.~Zhu, R.~Pang, V.~Vasudevan, Q.~V.~Le, and H.~Adam. Searching for MobileNetV3. In \emph{ICCV}, 2019.
+\bibitem{huang2017densenet} G.~Huang, Z.~Liu, L.~van~der~Maaten, and K.~Q.~Weinberger. Densely connected convolutional networks. In \emph{CVPR}, 2017.
+\bibitem{dosovitskiy2021vit} A.~Dosovitskiy, L.~Beyer, A.~Kolesnikov, D.~Weissenborn, X.~Zhai, T.~Unterthiner, M.~Dehghani, M.~Minderer, G.~Heigold, S.~Gelly, J.~Uszkoreit, and N.~Houlsby. An image is worth 16x16 words: Transformers for image recognition at scale. In \emph{ICLR}, 2021.
+\bibitem{telea2004inpainting} A.~Telea. An image inpainting technique based on the fast marching method. \emph{Journal of Graphics Tools}, 9(1):23--34, 2004.
+\bibitem{zeiler2014visualizing} M.~D.~Zeiler and R.~Fergus. Visualizing and understanding convolutional networks. In \emph{ECCV}, 2014.
+\bibitem{petsiuk2018rise} V.~Petsiuk, A.~Das, and K.~Saenko. RISE: Randomized input sampling for explanation of black-box models. In \emph{BMVC}, 2018.
 \bibitem{yun2019cutmix} S.~Yun, D.~Han, S.~J.~Oh, S.~Chun, J.~Choe, and Y.~Yoo. CutMix: Regularization strategy to train strong classifiers with localizable features. In \emph{ICCV}, 2019.
 \bibitem{zech2018pneumonia} J.~R.~Zech, M.~A.~Badgeley, M.~Liu, A.~B.~Costa, J.~J.~Titano, and E.~K.~Oermann. Variable generalization performance of a deep learning model to detect pneumonia in chest radiographs: A cross-sectional study. \emph{PLOS Medicine}, 15(11):e1002683, 2018.
 \bibitem{zhou2018places} B.~Zhou, A.~Lapedriza, A.~Khosla, A.~Oliva, and A.~Torralba. Places: A 10 million image database for scene recognition. \emph{IEEE TPAMI}, 40(6):1452--1464, 2018.
@@ -1181,7 +1565,26 @@ categories never appear in training (Table~\ref{tab:pools}).
 That is what fg-only controls. Fg-only images have the same seams and the same blending but a neutral background.
 A drops $1.1$\pp{} there vs $2.8$\pp{} on swapped images, so most of the drop is due to the scene. Also, B was trained
 with composites and might simply have learned to ignore seams; but B's fg-only gain over A ($+0.8$\pp) is smaller than
-its swapped gain ($+2.2$\pp), and B also helps on real Stanford Dogs photos, which have no seams.
+its swapped gain ($+2.2$\pp), and B also helps on real Stanford Dogs photos, which have no seams. The paste-back
+control of Section~\ref{sec:multibg} measures the editing effect directly: the pet is cut out and pasted back onto its
+own (inpainted) photo, which goes through every step of a swap except the new scene.
+
+\item[Can the probe tell in advance which model will suffer most?]
+Not as an absolute score. Fitted on the nine ResNet-18 variants and applied to eight other models, it ranks them only
+moderately ($\rho=\probeRho$) and names ResNet-50 A instead of scratch A as the most sensitive
+(Section~\ref{sec:probe-heldout}). It does order A above B within every architecture. Dividing it by the probe of the
+same network before fine-tuning finds the most sensitive of these eight models, but over-predicts scratch B, and it was
+chosen after seeing them, so it is tested prospectively on new architectures (Section~\ref{sec:probe-prospective}).
+
+\item[Does the remedy need the human trimaps?]
+No. B trained with DeepLabV3 masks has a gap of $0.4$\pp{} (human masks: $0.5$\pp); even a bounding box keeps most of
+the benefit ($0.9$\pp{} vs $2.8$\pp{} for A; Section~\ref{sec:masks}).
+
+\item[Why occlusion in addition to Grad-CAM?]
+Grad-CAM shows where the gradient of the predicted class is large on a $7\times7$ grid. Occlusion measures what
+actually happens to the breed score when a part of the image is removed, separately for pet and background, and the
+restoration test checks whether the regions a heat map highlights are the ones that cause a flip
+(Section~\ref{sec:occlusion}).
 
 \item[Isn't B just seeing more data / more augmentation?]
 B sees the same images for the same number of steps; only the background of half of them is replaced. CutMix,
