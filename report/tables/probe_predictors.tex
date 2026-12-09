@@ -1,0 +1,15 @@
+\begin{tabular}{lrrrcrr}
+\toprule
+ & \multicolumn{5}{c}{Target: gap (p.p.)} & Target: flip \\
+\cmidrule(lr){2-6}\cmidrule(lr){7-7}
+Diagnostic (no swapped accuracy needed) & $r$ fit & $\rho$ held-out & $p$ & Worst found & MAE & $\rho$ held-out \\
+\midrule
+Probe: scene accuracy (main test) & 0.87 & 0.64 & 0.048 & no (4) & 1.7 & 0.48 \\
+\midrule
+Probe relative to the same network before fine-tuning & 0.87 & 0.69 & 0.035 & yes & 1.5 & 0.90 \\
+Error on original images (1 $-$ accuracy) & 0.46 & 0.29 & 0.250 & yes & 3.8 & 0.71 \\
+Region Shapley: background share, original images & 0.77 & 0.74 & 0.023 & yes & 1.8 & 0.76 \\
+Gap on fg-only images (edit, no new scene) & 0.94 & 0.76 & 0.018 & yes & 1.6 & 0.48 \\
+Accuracy on bg-only images & 0.50 & 0.00 & 0.512 & no (7) & 8.5 & $-$0.55 \\
+\bottomrule
+\end{tabular}

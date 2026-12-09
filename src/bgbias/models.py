@@ -8,8 +8,11 @@ ARCHS = {
     "resnet50": (tvm.resnet50, tvm.ResNet50_Weights.IMAGENET1K_V2, "fc"),
     "convnext_tiny": (tvm.convnext_tiny, tvm.ConvNeXt_Tiny_Weights.IMAGENET1K_V1, "classifier.2"),
     "swin_t": (tvm.swin_t, tvm.Swin_T_Weights.IMAGENET1K_V1, "head"),
-    # held-out architecture for the probe-prediction test (G02 feedback); trained after the others
+    # added for the prospective probe test (notebooks 11 and 12): architectures the probe predictor has never seen
     "efficientnet_b0": (tvm.efficientnet_b0, tvm.EfficientNet_B0_Weights.IMAGENET1K_V1, "classifier.1"),
+    "mobilenet_v3_large": (tvm.mobilenet_v3_large, tvm.MobileNet_V3_Large_Weights.IMAGENET1K_V2, "classifier.3"),
+    "densenet121": (tvm.densenet121, tvm.DenseNet121_Weights.IMAGENET1K_V1, "classifier"),
+    "vit_b_16": (tvm.vit_b_16, tvm.ViT_B_16_Weights.IMAGENET1K_V1, "heads.head"),
 }
 
 

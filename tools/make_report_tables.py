@@ -45,7 +45,10 @@ def rows(path):
 
 
 def pct(x, d=1):
-    return f"{100 * float(x):.{d}f}".replace("-", "$-$")
+    s = f"{100 * float(x):.{d}f}"
+    if float(s) == 0:
+        s = s.lstrip("-")   # no "-0.0"
+    return s.replace("-", "$-$")
 
 
 def neg(s):
@@ -294,6 +297,32 @@ for m in ORDER:
         lines.append(" & ".join([LABEL[m], seed] + [pct(r[k]) for k in ("acc_original", "acc_swapped", "acc_fgonly",
                                                                       "acc_bgonly", "gap_swap", "flip_swap")]) + " \\\\")
 write("per_run", "\n".join(lines) + "\n")
+
+# ---------------------------------------------------------------- Table: mask robustness (notebook 09)
+MR = RES / "mask_robustness"
+if (MR / "summary_per_run.csv").exists():
+    mr = defaultdict(lambda: defaultdict(list))
+    for r in rows(MR / "summary_per_run.csv"):
+        for k in ("acc_original", "acc_swapped", "gap_swap", "flip_swap"):
+            mr[r["model"]][k].append(float(r[k]))
+    iou = {r["variant"]: float(r["iou"]) for r in rows(MR / "mask_quality.csv")}
+    mboot = {(r["variant"], r["reference"]): r for r in rows(MR / "bootstrap_gap_vs_reference.csv")}
+    MASKS = [("resnet_A", "none (A, no swap)", None), ("resnet_B", "human trimap (B)", 1.0),
+             ("resnet_B_deeplab", "DeepLabV3, automatic", iou.get("deeplab")),
+             ("resnet_B_dilate", "trimap dilated", iou.get("dilate")),
+             ("resnet_B_erode", "trimap eroded", iou.get("erode")),
+             ("resnet_B_box", "bounding box", iou.get("box"))]
+    lines = []
+    for m, label, q in MASKS:
+        if m not in mr:
+            continue
+        cells = [label, "--" if q is None else f"{q:.2f}"]
+        cells += [pm(*mean_std(mr[m][k])) for k in ("acc_original", "acc_swapped", "gap_swap", "flip_swap")]
+        b = mboot.get((m, "resnet_B"))
+        cells.append(f"{pct(-float(b['difference']))} [{pct(-float(b['ci_high']))}, {pct(-float(b['ci_low']))}]"
+                     if b else "--")
+        lines.append(" & ".join(cells) + " \\\\")
+    write("mask_robustness", "\n".join(lines) + "\n")
 
 # ---------------------------------------------------------------- numbers quoted in the text
 boot = json.loads((RES / "analysis" / "bootstrap_gap_difference.json").read_text())

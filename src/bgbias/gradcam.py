@@ -18,7 +18,8 @@ class GradCAM:
 
     def _forward_hook(self, module, inputs, output):
         self.acts = output
-        output.register_hook(lambda grad: setattr(self, "grads", grad))
+        if output.requires_grad:   # plain no_grad forward passes may run while the CAM is attached
+            output.register_hook(lambda grad: setattr(self, "grads", grad))
 
     def remove(self):
         self._handle.remove()

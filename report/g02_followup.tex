@@ -21,6 +21,29 @@ fine-tuning (ImageNet weights; random weights for the scratch model) fixes most 
 out at a time, the normalised probe reaches Spearman $0.77$, Pearson $0.80$, error $0.8$\pp, and picks scratch A as the
 worst model. This rule was chosen after looking at these 17 configurations, so they cannot test it.
 
+\paragraph{Other diagnostics that need no swapped accuracy.} We also compared the probe with five other quantities that
+can be computed before a model is evaluated on swapped images, each fitted on the ResNet-18 variants and applied to the
+same eight held-out configurations (Table~\ref{tab:probe-predictors}; \texttt{tools/probe\_prediction.py}). The
+relative probe, the background share of the region Shapley attribution on original images
+(Section~\ref{sec:attribution}) and the gap on fg-only images all rank the held-out models better than the raw probe
+($\rho=0.69$--$0.76$) and all name scratch A as the worst model. The relative probe agrees best with the flip rate
+($\rho=0.90$). Error on original images finds scratch A but orders the rest poorly, and bg-only accuracy has no
+predictive value. These rows were chosen after the raw probe had been evaluated, six diagnostics were compared on
+eight models and the $p$-values are not corrected for that, so they are hypotheses rather than findings.
+
+\begin{table}[h]
+\centering\small
+\begin{adjustbox}{max width=\linewidth}
+\input{tables/probe_predictors.tex}
+\end{adjustbox}
+\caption{Diagnostics for predicting sensitivity on the eight held-out configurations (first row = the probe).
+``$r$ fit'': Pearson correlation on the ResNet-18 variants; ``$\rho$ held-out'': Spearman correlation between
+predicted and measured gap; $p$: exact one-sided permutation test over all $8!$ orderings; ``Worst found'': is the
+model predicted to suffer most the one that suffers most (otherwise the predicted rank of the true worst model); MAE in
+\pp. The Shapley row is fitted on the seven ResNet-18 variants that have a Shapley value (no $p=0.25$, $p=1$).}
+\label{tab:probe-predictors}
+\end{table}
+
 \paragraph{A new architecture, predicted before it was measured.} We trained EfficientNet-B0 A and B (ImageNet
 pretrained, same recipe as Swin-T/ConvNeXt-T, three seeds each) with no accuracy on swapped images computed during
 training (\texttt{monitor\_swapped: false}). From the probes alone we recorded both predictions with 90\% prediction

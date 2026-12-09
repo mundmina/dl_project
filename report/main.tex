@@ -958,6 +958,42 @@ worst-group accuracy to $80.5\pm3.9\%$ ($+15$\pp), the average accuracy to $94.1
 from $84.6$ to $93.1\%$, while the majority groups stay at $93$--$99\%$ (Table~\ref{tab:wb}, Fig.~\ref{fig:wb}). It also
 makes training far more stable: the worst-group std falls from $10.5$ to $3.9$\pp.
 
+\subsection{Does the remedy need perfect masks?}\label{sec:masks}
+\begin{table}[h]
+\centering\small
+\setlength{\tabcolsep}{4pt}
+\begin{adjustbox}{max width=\linewidth}
+\begin{tabular}{lcccccc}
+\toprule
+Training mask (ResNet-18, $p=0.5$) & IoU with trimap & Original (\%) & Swapped (\%) & Gap (p.p.) & Flip (\%) &
+Gap $-$ gap of B [95\% CI] \\
+\midrule
+\tableinput tables/mask_robustness.tex 
+\bottomrule
+\end{tabular}
+\end{adjustbox}
+\caption{Model B retrained with worse masks for the training-time swap (3 seeds each). Every test condition still uses
+the human trimaps, so the rows are directly comparable with Table~\ref{tab:main}. Last column: paired bootstrap over
+test images against B with the human trimap.}
+\label{tab:masks}
+\end{table}
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.9\textwidth]{fig14_mask_robustness}
+\caption{Gap (left) and original accuracy (right) of B trained with different masks; whiskers: std over 3 seeds.}
+\label{fig:masks}
+\end{figure}
+Model B cuts the pet out with the human trimap, which real datasets rarely have. We retrained B with four worse
+training masks: masks from a pretrained DeepLabV3 (VOC classes cat and dog, no annotation at all), the trimap dilated
+(a ring of the original background travels with the pet into every composite), the trimap eroded (the fur edge is cut
+off) and the pet's bounding box. All four keep almost the whole benefit (Table~\ref{tab:masks}, Fig.~\ref{fig:masks}):
+the gap is $0.4$--$0.9$\pp{} against $2.8$\pp{} for A, no variant differs from B with human masks by more than
+$0.3$\pp, and every confidence interval includes zero (the box mask only just). The automatic DeepLabV3 masks are as
+good as the human ones ($0.4$ vs $0.5$\pp). The coarsest masks cost a little stability: with box masks the flip rate
+is $5.4\%$ instead of $3.7\%$, consistent with a rectangle that carries part of the old background into every
+training composite. So the remedy needs a rough segmentation, not annotation, which is also how it was applied to
+Waterbirds.
+
 \subsection{Validation versus test}
 Validation accuracies (Table~\ref{tab:training}) are 2.5--4\pp{} higher than test accuracies for the pretrained
 models (e.g.\ ResNet-18 A $92.9\%$ vs $89.7\%$) and 6--10\pp{} for the scratch models. Two reasons: the checkpoint was \emph{selected} on validation (selection bias),

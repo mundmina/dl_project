@@ -1,0 +1,15 @@
+# Prospective probe test (notebook 11): densenet121, background swap p = 0.5.
+# Same recipe as the other pretrained models; must match densenet_A.yaml except name and p_swap.
+# monitor_swapped: false -> no accuracy on swapped images is measured before the prediction is frozen.
+name: densenet_B
+arch: densenet121
+p_swap: 0.5
+epochs: 15
+batch_size: 64
+lr_backbone: 1.0e-4
+lr_head: 1.0e-3
+weight_decay: 1.0e-4
+img_size: 224
+include_border: true
+blur_sigma: 1.5
+monitor_swapped: false
