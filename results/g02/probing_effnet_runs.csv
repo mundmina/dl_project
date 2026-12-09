@@ -1,0 +1,8 @@
+run,model,scene_acc
+imagenet_efficientnet_b0,imagenet_efficientnet_b0,0.05641925423123961
+effnet_A_seed0,effnet_A,0.019079517194464168
+effnet_A_seed1,effnet_A,0.016352862894082398
+effnet_A_seed2,effnet_A,0.020170178914616876
+effnet_B_seed0,effnet_B,0.015810505890093713
+effnet_B_seed1,effnet_B,0.013899803353766203
+effnet_B_seed2,effnet_B,0.01253852072963559

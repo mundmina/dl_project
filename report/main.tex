@@ -553,7 +553,7 @@ A model that uses the place as a shortcut fails on the rare groups (waterbird on
 number that exposes it. Group labels are used only for evaluation, never for training or checkpoint selection.
 
 %======================================================================
-\section{Results}
+\section{Results}\label{sec:results}
 %======================================================================
 
 \subsection{Main experiment: ResNet-18 A vs B (H1--H3)}
@@ -964,6 +964,8 @@ models (e.g.\ ResNet-18 A $92.9\%$ vs $89.7\%$) and 6--10\pp{} for the scratch m
 and the validation set is small (552 images, $\pm1.1$\pp{} binomial standard error). The ranking of models and the
 A/B gaps are the same on validation and test, which is the evidence that the test results are not a fluke of one split.
 
+\input{g02_followup}
+
 %======================================================================
 \section{Discussion}\label{sec:discussion}
 %======================================================================
@@ -1024,6 +1026,9 @@ honest exception.
   \item \textbf{Hyperparameters} were tuned for ResNet-18 A and reused for all models; each architecture might do
   better with its own recipe. HOG's best $C$ lies at the edge of the grid, so the baseline may be slightly
   under-tuned (it is not central to any claim).
+  \item \textbf{Probe as a predictor.} The scene probe ranks models within one backbone but failed to predict the
+  gap of a new architecture (EfficientNet-B0 A, Section~\ref{sec:probe-predict}); it should not be used to certify a
+  model as robust without measuring it.
   \item \textbf{Three seeds} give a rough estimate of training variance; std over 3 values is itself noisy. Bootstrap
   intervals cover test-set sampling, not training randomness.
   \item \textbf{ImageNet overlap} with Stanford Dogs inflates absolute external accuracies (but not the A--B comparison).

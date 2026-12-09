@@ -1,0 +1,160 @@
+%======================================================================
+\section{Follow-up experiments}\label{sec:followup}
+%======================================================================
+Three checks requested after the first version of this report. All numbers come from
+\texttt{results/g02/}; code in \texttt{src/bgbias/\{probe\_predict,multibg,occlusion\}.py} and
+\texttt{tools/run\_g02\_colab.py}, figures and tables from \texttt{tools/make\_g02\_report.py}.
+
+\subsection{Does the background probe predict sensitivity on an unseen model?}\label{sec:probe-predict}
+Across the nine pretrained ResNet-18 variants the scene probe (Table~\ref{tab:probing}) and the robustness gap are
+strongly related ($r=0.87$; least squares $\gap\approx0.84\cdot\text{probe}-1.39$\pp). We asked whether this relation
+can rank models \emph{before} their gap is measured.
+
+\paragraph{Held-out configurations.} Applied to the eight configurations that were not used to fit it (ResNet-50,
+ConvNeXt-T, Swin-T and the from-scratch ResNet-18, A and B), the line keeps the rough order (Spearman $0.64$) but not
+the size (Pearson $0.15$, mean absolute error $1.7$\pp). It names ResNet-50 A as the model that will suffer most
+(predicted $3.9$\pp, measured $0.8$\pp) and misses the actual worst, from-scratch A ($7.9$\pp, predicted $1.3$\pp).
+Inside every architecture it does get the direction right: A has the higher probe and the higher gap in all four
+families. The raw probe is not comparable across architectures because ImageNet features already hold very different
+amounts of scene information ($10\%$ for ResNet-18, $21\%$ for Swin-T). Dividing the probe by its value before
+fine-tuning (ImageNet weights; random weights for the scratch model) fixes most of this: refitted with one family left
+out at a time, the normalised probe reaches Spearman $0.77$, Pearson $0.80$, error $0.8$\pp, and picks scratch A as the
+worst model. This rule was chosen after looking at these 17 configurations, so they cannot test it.
+
+\paragraph{A new architecture, predicted before it was measured.} We trained EfficientNet-B0 A and B (ImageNet
+pretrained, same recipe as Swin-T/ConvNeXt-T, three seeds each) with no accuracy on swapped images computed during
+training (\texttt{monitor\_swapped: false}). From the probes alone we recorded both predictions with 90\% prediction
+intervals and committed them to the repository before evaluating (\texttt{results/g02/g02\_preregistered\_prediction.json},
+commit \texttt{4484164}). Table~\ref{tab:prereg} and Figure~\ref{fig:probe-predict} compare them with the measurement.
+
+\begin{table}[h]
+\centering\small
+\begin{tabular}{lcccccc}
+\toprule
+ & Probe (\%) & Probe / before & Raw rule & Normalised rule & Measured gap & Test acc.\\
+\midrule
+EfficientNet-B0 A & $1.85$ & $0.33$ & $0.2\;[-1.7,\,2.0]$ & $1.4\;[-0.7,\,3.5]$ & $\mathbf{3.80\pm0.21}$ & $90.8\%$\\
+EfficientNet-B0 B & $1.41$ & $0.25$ & $-0.2\;[-2.1,\,1.7]$ & $1.0\;[-1.1,\,3.1]$ & $0.68\pm0.27$ & $90.9\%$\\
+\bottomrule
+\end{tabular}
+\caption{Pre-registered predictions of the robustness gap (\pp, 90\% prediction interval) for EfficientNet-B0 and the
+measured gap (mean $\pm$ std over 3 seeds). The probe of the ImageNet network before fine-tuning is $5.6\%$, the lowest
+of all backbones.}
+\label{tab:prereg}
+\end{table}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=\textwidth]{fig17_probe_prediction}
+\caption{Probe versus robustness gap. (a) Raw probe; the line and its 90\% prediction band are fitted on the nine
+ResNet-18 variants (filled). (b) Probe divided by its value before fine-tuning, fitted on all 17 configurations.
+Orange: EfficientNet-B0, prediction and interval (bars) recorded before the gap (diamonds) was measured.}
+\label{fig:probe-predict}
+\end{figure}
+
+The prediction failed for the model that matters. EfficientNet-B0 A has the third-largest gap of all 19
+configurations ($3.8$\pp, flip rate $10.3\%$), larger than ResNet-18 A, yet its features hold very little linearly
+decodable scene information ($1.9\%$; $5.6\%$ before fine-tuning). Both rules put it among the robust models and its
+gap lies outside both 90\% intervals. B was predicted correctly (inside both intervals), and so was the direction A $>$
+B; background swapping also works on this sixth architecture ($3.8\to0.7$\pp, accuracy unchanged).
+\textbf{So the answer to the question is no:} the probe tracks sensitivity among models that share a backbone and
+training recipe, but it does not tell in advance which new architecture will suffer most. Sensitivity is not just stored
+scene information: a model can carry little scene information in its last layer and still be pushed across decision
+boundaries by an unfamiliar scene, which fits the distraction reading of Section~\ref{sec:discussion}. One new
+architecture is a single test; the conclusion is that the probe is not a reliable cross-architecture predictor, not that
+it never works.
+
+\subsection{The same pet on several backgrounds, with a paste-back control}\label{sec:multibg}
+Every swapped image is an edited image: the pet is cut out with a soft mask and composited onto new pixels. To separate
+the cost of editing from the cost of a new background, every test pet was shown on nine backgrounds
+(Figure~\ref{fig:multibg-ex}): its original photo; \emph{paste-back}, the cut-out pet on its own photo with the pet
+erased by inpainting (the scene is the pet's own, only the editing differs); a same-breed and an other-breed test photo
+with the pet erased (the donor-swap test, notebook \texttt{11\_donor\_swap}); and five different Places365 scenes. All edited versions use the same
+mask and compositing. (Pasting the cut-out onto the unchanged photo would reproduce the photo exactly, so the control
+has to erase the pet first.)
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.85\textwidth]{fig18b_multibg_examples}
+\caption{Four test pets on five of their nine backgrounds (evaluation crop).}
+\label{fig:multibg-ex}
+\end{figure}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=\textwidth]{fig18_multibg}
+\caption{(a) Accuracy of the same test pets on different backgrounds. (b) Editing cost (original $-$ paste-back) and
+scene cost (paste-back $-$ mean of the five Places365 scenes), 95\% paired bootstrap CI over test images.}
+\label{fig:multibg}
+\end{figure}
+
+\paragraph{Editing costs nothing.} Paste-back accuracy equals original accuracy: ResNet-18 A $89.66\%\to89.71\%$
+(editing cost $-0.05$\pp, 95\% CI $[-0.33, 0.25]$). The interval contains zero for 16 of 19 configurations and the
+other three are \emph{negative} (paste-back slightly better: ResNet-50 A $-0.25$, RRR $\lambda{=}10$ $-0.66$, scratch B
+$-0.58$\pp); no configuration loses more than $0.15$\pp{} to editing (Figure~\ref{fig:multibg}b). Mask seams,
+inpainting and resampling therefore do not explain the gaps reported earlier; the background content does.
+
+\paragraph{The drop grows with how foreign the background is.} For ResNet-18 A, accuracy falls from $89.7\%$ (own
+background) to $88.7\%$ (a same-breed photo), $88.1\%$ (an other-breed photo) and $86.9\%$ (Places365 scenes, mean of
+five; scene cost $2.86$\pp{} $[2.33, 3.39]$). The scene cost is the gap of Section~\ref{sec:results} measured on five
+draws instead of one ($2.81$\pp), and the five draws agree closely (standard deviation of accuracy across draws
+$0.22$\pp). It is largest for scratch A ($8.0$\pp) and EfficientNet-B0 A ($4.0$\pp), and B reduces it for every
+architecture (ResNet-18 $2.86\to0.41$, scratch $8.02\to1.02$, EfficientNet $4.02\to0.43$\pp).
+
+\paragraph{Per pet.} Across the five scenes, ResNet-18 A is right on all five for $81.7\%$ of pets, wrong on all five
+for $9.2\%$ and changes its answer between scenes for $9.1\%$. Of the pets it classifies correctly on their own
+background, $7.6\%$ fail on at least one scene and $1.9\%$ on all five; for B these are $3.0\%$ and $0.5\%$. The
+sensitivity is concentrated in a minority of pets, not spread thinly over all of them.
+
+\subsection{Occlusion versus Grad-CAM on images whose prediction flips}\label{sec:occlusion}
+For the 39 ResNet runs (ResNet-18 variants, ResNet-50, scratch; Grad-CAM uses the last residual block) we took every
+test image that is correct on the original and wrong on the swapped version ($6{,}813$ image--run pairs) plus 100 images
+per run that are correct on both. On both versions we grayed out the pet and the background separately and recorded
+the drop of the true breed's log-probability ($d_{\text{pet}}$, $d_{\text{bg}}$), grayed each cell of the $7\times7$
+grid separately (the Grad-CAM resolution), and computed Grad-CAM for the true and the predicted breed.
+
+\begin{table}[h]
+\centering\small
+\begin{tabular}{lcccc}
+\toprule
+ & \multicolumn{2}{c}{Flipped images} & \multicolumn{2}{c}{Stable images}\\
+ & original & swapped & original & swapped\\
+\midrule
+Median $d_{\text{pet}}$ (graying the pet) & $3.43$ & $3.27$ & $3.82$ & $4.09$\\
+Median $d_{\text{bg}}$ (graying the background) & $+0.34$ & $-0.67$ & $0.00$ & $0.00$\\
+Background lowers the true breed ($d_{\text{bg}}<0$) & $19.5\%$ & $81.9\%$ & -- & --\\
+Grad-CAM (true breed) mostly on background & -- & $9.7\%$ & -- & $2.2\%$\\
+Grad-CAM (predicted breed) mostly on background & -- & $26.9\%$ & -- & --\\
+Median cell-wise Spearman, occlusion vs Grad-CAM & $0.24$ & $0.21$ & $0.20$ & $0.23$\\
+\bottomrule
+\end{tabular}
+\caption{Occlusion and Grad-CAM, pooled over 39 ResNet runs. Drops in log-probability of the true breed. On stable
+images the true breed's probability is close to 1, so region drops saturate near 0 and their sign is not informative.}
+\label{tab:occlusion}
+\end{table}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=\textwidth]{fig19_occlusion_gradcam}
+\caption{(a) Region occlusion for ResNet-18 A. (b) Share of positive evidence on the background, occlusion versus
+Grad-CAM, per flipped swapped image. (c) Two examples: patch occlusion (red supports the true breed, blue works against
+it) and Grad-CAM for the true breed.}
+\label{fig:occlusion}
+\end{figure}
+
+On a flipped swapped image the pet still supports the true breed as strongly as before (median $d_{\text{pet}}=3.3$;
+positive in $94\%$ of cases), while the new background works \emph{against} it: graying it out raises the true breed's
+score in $82\%$ of cases (median $-0.67$, i.e.\ the true breed becomes about twice as likely). On the same images in
+their original form the own background mildly helped ($+0.34$). This is the distraction of
+Section~\ref{sec:discussion}, now on single images, and it holds in every run (background harmful in $61$--$93\%$ of
+flipped images per run).
+
+Grad-CAM does not show it. For the true breed it puts most of its mass on the background in only $9.7\%$ of these
+images ($4$--$28\%$ per run); about where positive evidence lies it agrees reasonably with occlusion
+(Spearman $0.64$ between the two background shares, Figure~\ref{fig:occlusion}b), but its cell-by-cell ranking agrees
+only weakly ($0.21$). The reason is structural: Grad-CAM keeps only positive evidence for one class, so a background that
+\emph{lowers} the true breed is invisible in the true-breed map. Grad-CAM for the wrong predicted breed is on the
+background more often ($26.9\%$) and more so when the background hurts more (Spearman $0.37$ with $-d_{\text{bg}}$),
+but in most flipped images it too stays on the pet. Practical consequence: to explain a background-induced error,
+occlusion of the background (or region Shapley, Section~\ref{sec:attribution}) is the right tool; Grad-CAM heatmaps
+on the pet do not mean the background played no part.

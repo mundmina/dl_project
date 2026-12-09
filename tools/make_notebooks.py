@@ -2264,3 +2264,154 @@ sync(REPO_DIR, "Cue or distractor: controlled background cue (rho = 0.5, 0.9, 1.
 
 (OUT / "10_cue_or_distractor.ipynb").write_text(json.dumps(cue_nb, indent=1, ensure_ascii=False))
 print("ok 10")
+
+
+donor_nb = nb([
+    md(f"""
+# 11 · Donor backgrounds: does the background point to a breed, or only distract?
+{colab_badge("11_donor_swap.ipynb")}
+
+**Runtime → T4 GPU → Run all.** Ничего не обучает. Первый запуск: ~5 мин на фоны-доноры, потом ~1–2 мин на модель
+(51 чекпоинт ≈ 1–1.5 ч). Готовые модели пропускаются при повторном запуске; `SEEDS = [0]` для быстрого прогона.
+
+Каждое test-животное вставляем на фон **другого test-фото**, с которого животное стёрто (inpainting по маске):
+
+* `donor_same` — фон с фото той же породы;
+* `donor_other` — фон с фото другой породы (`other_label`).
+
+Если модель использует фон как **подсказку** к породе, фон своей породы помогает, а чужой тянет ответ к породе донора.
+Если фон только **отвлекает**, оба донора стоят одинаково и ответы к породе донора не тянутся.
+
+* `shortcut_gap = acc(donor_same) − acc(donor_other)`, с парным bootstrap-интервалом по картинкам;
+* `excess_pull` = доля ответов «порода донора» на `donor_other` минус та же доля на Places365-фоне (`swapped`),
+  где фон о породе донора ничего не говорит.
+
+Близкая идея — Mixed-Same / Mixed-Rand в ImageNet-9 (Xiao et al., 2020); здесь — fine-grained породы,
+доноры из того же датасета и разложение на «подсказку» и «отвлечение» по всем 17 моделям.
+"""),
+    SETUP,
+    code("""
+import torch
+assert torch.cuda.is_available(), "Runtime -> Change runtime type -> T4 GPU"
+"""),
+    PROJECT,
+    code("""
+import matplotlib.pyplot as plt
+import numpy as np
+import pandas as pd
+from bgbias import analysis as A, donor_swap as D
+from bgbias.datasets import build_transform
+from bgbias.models import load_checkpoint
+from bgbias.train import make_loader
+
+SPLIT = "test"
+SEEDS = [0, 1, 2]                                    # [0] for a quick pass
+PRED_DIR = DRIVE_ROOT / "results" / SPLIT            # pred_original / pred_swapped from 04_evaluate
+CACHE = DRIVE_ROOT / "results" / "donor_swap"        # finished runs are skipped on a rerun
+OUT = Path(REPO_DIR) / "results" / "donor_swap"
+FIG_DIR = Path(REPO_DIR) / "report" / "figures"
+TAB_DIR = Path(REPO_DIR) / "results" / "analysis"
+for d in (CACHE, OUT, FIG_DIR, TAB_DIR):
+    d.mkdir(parents=True, exist_ok=True)
+device = torch.device("cuda")
+
+manifest = D.make_donor_manifest(data.splits[SPLIT], seed=0)
+manifest.to_csv(Path(REPO_DIR) / "manifests" / f"{SPLIT}_donor.csv", index=False)
+BG_DIR = D.prepare_donor_backgrounds(data.pet_root, set(manifest["same_donor"]) | set(manifest["other_donor"]),
+                                     DRIVE_ROOT / "donor_bg")
+print(len(manifest), "test images,", len(list(BG_DIR.glob("*.jpg"))), "erased donor backgrounds")
+"""),
+    md("Проверка глазами: исходное фото, фон донора той же породы и другой породы."),
+    code("""
+from bgbias.compose import load_image
+
+show = manifest.sample(4, random_state=1).reset_index(drop=True)
+sets = {c: D.DonorSwapDataset(show, data.pet_root, BG_DIR, c) for c in D.DONOR_CONDITIONS}
+fig, axes = plt.subplots(len(show), 3, figsize=(9, 3 * len(show)))
+for i, row in show.iterrows():
+    imgs = [load_image(data.pet_root / "images" / f"{row.image_id}.jpg"),
+            sets["donor_same"].render(i), sets["donor_other"].render(i)]
+    titles = [row.image_id, f"same: {row.same_donor}", f"other: {row.other_donor}"]
+    for ax, im, t in zip(axes[i], imgs, titles):
+        ax.imshow(im); ax.set_title(t, fontsize=8); ax.axis("off")
+fig.tight_layout()
+plt.show()
+"""),
+    code("""
+summaries, tables = {}, {}
+runs = sorted(p.parent for p in RUNS.glob("*_seed*/best.pt") if int(p.parent.name.rsplit("_seed", 1)[1]) in SEEDS)
+for run in runs:
+    cached = CACHE / f"{run.name}.csv"
+    if cached.exists():
+        table = pd.read_csv(cached)
+    else:
+        base = pd.read_csv(PRED_DIR / f"{run.name}_predictions.csv")[["image_id", "pred_original", "pred_swapped"]]
+        model, cfg = load_checkpoint(run / "best.pt", data.num_classes, device)
+        table = manifest.merge(base, on="image_id", validate="one_to_one")
+        for c in D.DONOR_CONDITIONS:
+            ds = D.DonorSwapDataset(manifest, data.pet_root, BG_DIR, c,
+                                    transform=build_transform(train=False, size=cfg["img_size"]),
+                                    include_border=cfg["include_border"], blur_sigma=cfg["blur_sigma"])
+            preds = []
+            with torch.no_grad():
+                for x, _ in make_loader(ds, 128, False, 0, 2):
+                    with torch.autocast("cuda"):
+                        preds.append(model(x.to(device, non_blocking=True)).argmax(1).cpu())
+            table[f"pred_{c}"] = torch.cat(preds).numpy()
+        table.to_csv(cached, index=False)
+        del model
+        torch.cuda.empty_cache()
+    table.to_csv(OUT / f"{run.name}.csv", index=False)
+    tables[run.name] = table
+    summaries[run.name] = D.donor_summary(table)
+    print(run.name, {k: round(v, 3) for k, v in summaries[run.name].items() if k in ("shortcut_gap", "excess_pull")})
+"""),
+    md("## Таблица: подсказка (shortcut_gap, excess_pull) против отвлечения (gap_same)"),
+    code("""
+per_run = pd.DataFrame(summaries).T
+per_run["model"] = [A.model_name(r) for r in per_run.index]
+COLS = ["acc_original", "acc_swapped", "acc_donor_same", "acc_donor_other",
+        "gap_same", "gap_other", "shortcut_gap", "pull_donor", "pull_chance", "excess_pull"]
+mean = per_run.groupby("model")[COLS].mean()
+std = per_run.groupby("model")[COLS].std()
+boot = pd.DataFrame({m: D.bootstrap_shortcut_gap([t for r, t in tables.items() if A.model_name(r) == m])
+                     for m in mean.index}).T.add_prefix("shortcut_")
+result = mean.join(std.add_suffix("_std")).join(boot)
+result.to_csv(TAB_DIR / "donor_swap.csv")
+(result[["acc_original", "gap_same", "shortcut_gap", "shortcut_ci_low", "shortcut_ci_high", "excess_pull"]] * 100).round(2)
+"""),
+    code("""
+order = [m for fam in A.FAMILIES.values() for m in fam] + [m for m in A.METHODS.values() if m not in ("resnet_A", "resnet_B")]
+order = [m for m in order if m in result.index]
+fig, axes = plt.subplots(1, 2, figsize=(10, 0.32 * len(order) + 1.2), sharey=True)
+y = np.arange(len(order))
+r = result.loc[order]
+axes[0].errorbar(r["shortcut_gap"] * 100, y,
+                 xerr=[(r["shortcut_gap"] - r["shortcut_ci_low"]) * 100, (r["shortcut_ci_high"] - r["shortcut_gap"]) * 100],
+                 fmt="o", color="#2a78d6", capsize=3)
+axes[0].set_xlabel("acc(same-breed bg) − acc(other-breed bg), pp\\n(95% bootstrap CI)")
+axes[0].set_title("Background as a hint (shortcut)", loc="left")
+axes[1].plot(r["excess_pull"] * 100, y, "o", color="#eb6834", label="pulled to donor breed (excess)")
+axes[1].plot(r["gap_same"] * 100, y, "s", mfc="white", color="#52514e", label="drop on same-breed bg (distraction)")
+axes[1].set_xlabel("pp")
+axes[1].set_title("Pull vs distraction", loc="left")
+axes[1].legend(loc="upper center", bbox_to_anchor=(0.5, -0.12), frameon=False, fontsize=8)
+for ax in axes:
+    ax.axvline(0, color="#c3c2b7", lw=1)
+axes[0].set_yticks(y, order)
+axes[0].invert_yaxis()
+fig.tight_layout()
+fig.savefig(FIG_DIR / "fig15_donor_swap.png", dpi=200, bbox_inches="tight")
+plt.show()
+"""),
+    code("""
+import shutil
+from bgbias.github_sync import sync
+
+shutil.copytree(FIG_DIR, DRIVE_ROOT / "figures", dirs_exist_ok=True)
+sync(REPO_DIR, "Donor backgrounds: shortcut vs distraction")
+"""),
+])
+
+(OUT / "11_donor_swap.ipynb").write_text(json.dumps(donor_nb, indent=1, ensure_ascii=False))
+print("ok 11")

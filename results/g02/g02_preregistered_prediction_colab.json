@@ -1,0 +1,79 @@
+{
+ "note": "Written from the probes alone; no accuracy on swapped images had been computed for EfficientNet-B0 (trained with monitor_swapped: false).",
+ "rules": {
+  "raw": {
+   "rule": "raw: gap ~ probe (9 ResNet-18 variants)",
+   "slope": 0.8365318225915708,
+   "intercept": -1.3847091839352434,
+   "r": 0.868608912238864,
+   "n": 9,
+   "residual_sd": 0.837600113017731,
+   "fitted_on": [
+    "resnet_A",
+    "resnet_B",
+    "resnet_blur",
+    "resnet_cutmix",
+    "resnet_gray",
+    "resnet_p025",
+    "resnet_p100",
+    "resnet_rrr1",
+    "resnet_rrr10"
+   ]
+  },
+  "norm": {
+   "rule": "norm: gap ~ probe / probe before fine-tuning (17 configurations)",
+   "slope": 5.5272333080260045,
+   "intercept": -0.4017830925852701,
+   "r": 0.832349789413565,
+   "n": 17,
+   "residual_sd": 1.17058906866419,
+   "fitted_on": [
+    "convnext_A",
+    "convnext_B",
+    "resnet50_A",
+    "resnet50_B",
+    "resnet_A",
+    "resnet_B",
+    "resnet_blur",
+    "resnet_cutmix",
+    "resnet_gray",
+    "resnet_p025",
+    "resnet_p100",
+    "resnet_rrr1",
+    "resnet_rrr10",
+    "scratch_A",
+    "scratch_B",
+    "swin_A",
+    "swin_B"
+   ]
+  }
+ },
+ "predictions": {
+  "effnet_A": {
+   "probe": 1.8534186334387814,
+   "ref_probe": 5.641925423123961,
+   "probe_norm": 0.32850817663104354,
+   "pred_raw": 0.16573448352047881,
+   "lo90_raw": -1.6545234941576936,
+   "hi90_raw": 1.9859924611986512,
+   "pred_norm": 1.4139582432487237,
+   "lo90_norm": -0.7004859014778828,
+   "hi90_norm": 3.52840238797533,
+   "norm_rank_among_existing": 10
+  },
+  "effnet_B": {
+   "probe": 1.4082943324498503,
+   "ref_probe": 5.641925423123961,
+   "probe_norm": 0.2496123622403486,
+   "pred_raw": -0.2066261592655907,
+   "lo90_raw": -2.0920566484482714,
+   "hi90_raw": 1.6788043299170898,
+   "pred_norm": 0.9778826700846373,
+   "lo90_norm": -1.1474392503747048,
+   "hi90_norm": 3.1032045905439793,
+   "norm_rank_among_existing": 12
+  }
+ },
+ "direction": "gap(effnet_A) > gap(effnet_B)",
+ "created_utc": "2026-12-08T10:20:19.784436+00:00"
+}
